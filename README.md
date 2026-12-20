@@ -29,10 +29,15 @@ pipx, run `pipx ensurepath` and restart the terminal.
 
 ## Quick start
 
-Run **`pdfnix`** in a terminal to launch the menu. Use **Ctrl+O** to select a
-file. To explore with a sample instead, type **demo**, press **Enter**, then
-**Ctrl+R**. Confirm the destination with **Enter** and press **O** to work
-with the new PDF.
+Run PDFNix without arguments to open the interactive terminal interface (TUI).
+
+```sh
+pdfnix
+```
+
+Press **Ctrl+O** to choose a file or **Q** to quit. To explore with a sample,
+type **demo**, press **Enter**, then **Ctrl+R**. Confirm the destination with
+**Enter** and press **O** to work with the new PDF.
 
 You can also run the same tools from the command line. In a writable folder,
 try this complete workflow.
@@ -80,13 +85,12 @@ diagnostics and keeps requested data visible even with `--quiet`.
 
 ## Interactive terminal interface
 
-Run `pdfnix tui` in a terminal to browse all 30 tools. Pass a PDF or image
-to fill compatible inputs automatically, or pass a folder to start browsing
-there. The working folder stays the same, so relative output paths start where
-you launched the TUI.
+Both `pdfnix` and `pdfnix tui` open the same menu of 30 tools. Use
+`pdfnix tui PATH` to fill compatible inputs with a PDF or image, or to start
+browsing a folder. Relative output paths start where you launched the TUI.
 
 ```sh
-pdfnix tui
+pdfnix
 pdfnix tui report.pdf
 pdfnix tui ~/Documents --dry-run
 ```
