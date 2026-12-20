@@ -76,6 +76,23 @@ def make_form(name: str, source: Path, **values: str) -> Form:
     return form
 
 
+def test_form_preserves_path_choices_and_flag_defaults(invoices: Path) -> None:
+    for command in ("merge", "images-to-pdf"):
+        fields = {f.name: f for f in make_form(command, invoices).fields}
+        assert fields["inputs"].path and fields["output"].path
+
+    metadata = {f.name: f for f in make_form("metadata", invoices).fields}
+    assert metadata["input_pdf"].path and metadata["output"].path
+    assert not metadata["action"].path
+    assert metadata["action"].choices == ("show", "set", "clear")
+    assert metadata["action"].default == "show"
+
+    resize = make_form("resize", invoices, size="A4")
+    assert resize.values["fit"] == "On" and resize.values["landscape"] == "Off"
+    resize.values["fit"] = "Off"
+    assert "--stretch" in resize.arguments()
+
+
 def test_form_protects_files_and_arguments(
     invoices: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
