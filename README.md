@@ -2,7 +2,7 @@
 
 **All your PDF tools in one CLI. Fully local.**
 
-## Command-line toolkit
+## Page editing and marking
 
 This preview is under review for PDFNix 1.0. Use Python 3.11 or newer. From a
 checkout run `pipx install .` or `python -m pip install .` in a virtual environment.
@@ -13,6 +13,8 @@ pdfnix doctor
 pdfnix info report.pdf --json
 pdfnix split report.pdf --every 2 --dry-run
 pdfnix extract report.pdf --pages 1,3 -o selected.pdf
+pdfnix resize report.pdf --size A4
+pdfnix watermark report.pdf --text DRAFT
 ```
 
 ## Command options
