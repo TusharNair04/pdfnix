@@ -1,12 +1,14 @@
 """Local PDF rendering and image conversion."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, closing
 from pathlib import Path
 
+import pikepdf as pdf
 import pypdfium2 as pdfium
 from PIL import Image
 
+from .documents import open_pdf
 from .errors import PDFNixError
 from .files import DEFAULT_OPTIONS, Options, input_file, output_name, stage_outputs, stage_pdf
 from .pages import parse_pages
@@ -85,3 +87,55 @@ def images_to_pdf(
         converted[0].save(
             target, "PDF", save_all=True, append_images=converted[1:], resolution=float(dpi)
         )
+
+
+def image_objects(page: pdf.Page) -> Iterator[pdf.Stream]:
+    """Visit unique image XObjects, including forms with repeated resource names."""
+    seen: set[tuple[int, int]] = set()
+    pending: list[pdf.Object] = [page.resources]
+    while pending:
+        resources = pending.pop()
+        objects = resources.get("/XObject", {})
+        for name in sorted(objects.keys()):
+            obj = objects[name]
+            if not isinstance(obj, pdf.Stream) or obj.objgen in seen:
+                continue
+            seen.add(obj.objgen)
+            if obj.get("/Subtype") == pdf.Name.Image:
+                yield obj
+            elif obj.get("/Subtype") == pdf.Name.Form and isinstance(
+                obj.get("/Resources"), pdf.Dictionary
+            ):
+                pending.append(obj.Resources)
+
+
+def extract_images(
+    input_pdf: Path,
+    out_dir: Path,
+    *,
+    pages: str = "all",
+    options: Options = DEFAULT_OPTIONS,
+) -> list[Path]:
+    """Export embedded image samples at native resolution in PNG format."""
+    source = input_file(input_pdf)
+    with open_pdf(source, options.password) as doc:
+        indices = parse_pages(pages, len(doc.pages), allow_duplicates=False)
+        pad = max(3, len(str(len(doc.pages))))
+        outputs = []
+        streams: list[pdf.Stream] = []
+        for index in indices:
+            for number, stream in enumerate(image_objects(doc.pages[index]), 1):
+                outputs.append(out_dir / f"page-{index + 1:0{pad}d}-image-{number:03d}.png")
+                streams.append(stream)
+        if not outputs:
+            return []
+        with stage_outputs(outputs, inputs=[source], options=options) as targets:
+            for i, target in enumerate(targets):
+                with pdf.PdfImage(streams[i]).as_pil_image() as img:
+                    if img.mode not in ("1", "L", "P", "RGB", "RGBA", "LA", "I;16"):
+                        with img.convert("RGB") as converted:
+                            converted.save(target, "PNG")
+                    else:
+                        img.save(target, "PNG")
+                options.advance(i + 1, len(targets))
+    return outputs
