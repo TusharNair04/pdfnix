@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import typer
 from typer.core import TyperOption
@@ -93,11 +93,20 @@ def tools(app: typer.Typer) -> list[LocalCommand]:
 
 def _field(command: str, param: Any) -> Field:
     name = param.name
-    choices = tuple(getattr(param.type, "choices", ())) or _CHOICES.get(name, ())
+    # Typer now describes a variadic argument as list[Path]. Older versions
+    # expose only the element type on the parameter.
+    descriptor = getattr(param, "type_descriptor", None)
+    if descriptor is not None:
+        is_path = descriptor.is_path or Path in get_args(descriptor.annotation)
+        values = descriptor.choices or ()
+    else:
+        is_path = param.type.name == "path"
+        values = getattr(param.type, "choices", ())
+    choices = tuple(str(value) for value in values) or _CHOICES.get(name, ())
     default = str(param.default) if param.default is not None else ""
     if getattr(param, "is_bool_flag", False):
         choices = ("Off", "On")
-        default = choices[int(param.default)]
+        default = choices[1] if param.default else choices[0]
     elif name == "fmt" and command == "to-images":
         choices = ("", "png", "jpg")
     elif name == "fmt" and command == "search":
@@ -116,7 +125,7 @@ def _field(command: str, param: Any) -> Field:
         default=default,
         choices=choices,
         required=required,
-        path=param.type.name == "path",
+        path=is_path,
         negative=param.secondary_opts[0] if param.secondary_opts else "",
     )
 
