@@ -2,24 +2,71 @@
 
 **All your PDF tools in one CLI. Fully local.**
 
-## Interactive terminal menu
+Merge reports, extract matching pages, compress scans or process a whole
+directory. Use the keyboard-driven menu or run commands from your shell.
+Your documents stay on your computer.
 
-This preview is under review for PDFNix 1.0. Use Python 3.11 or newer. From a
-checkout run `pipx install .` or `python -m pip install .` in a virtual environment.
-Use `pdfnix --help` for the available commands.
+## Install
+
+Use Python 3.11 or newer on macOS, Linux or Windows. With the 1.0.0 wheel in
+your current directory, install PDFNix in an isolated environment with pipx.
 
 ```sh
-pdfnix doctor
-pdfnix info report.pdf --json
-pdfnix split report.pdf --every 2 --dry-run
-pdfnix extract report.pdf --pages 1,3 -o selected.pdf
-pdfnix resize report.pdf --size A4
-pdfnix watermark report.pdf --text DRAFT
-pdfnix search report.pdf Invoice
-pdfnix compress report.pdf --preset email
-pdfnix batch check documents
-pdfnix tui report.pdf
+pipx install ./pdfnix-1.0.0-py3-none-any.whl
 ```
+
+From a checkout or the unpacked source ZIP, run the following command in the
+folder containing `pyproject.toml`.
+
+```sh
+pipx install .
+```
+
+You can also use `uv tool install .` or run `python -m pip install .` inside a
+virtual environment. Installation may download Python dependencies. All tools
+work offline once installed. If the command is missing after installing with
+pipx, run `pipx ensurepath` and restart the terminal.
+
+## Quick start
+
+Run **`pdfnix`** in a terminal to launch the menu. Use **Ctrl+O** to select a
+file. To explore with a sample instead, type **demo**, press **Enter**, then
+**Ctrl+R**. Confirm the destination with **Enter** and press **O** to work
+with the new PDF.
+
+You can also run the same tools from the command line. In a writable folder,
+try this complete workflow.
+
+```sh
+pdfnix --version
+pdfnix doctor
+pdfnix demo
+pdfnix search pdfnix-demo.pdf Invoice --format pages
+pdfnix extract pdfnix-demo.pdf --contains Invoice -o invoices.pdf
+pdfnix check invoices.pdf --json
+pdfnix tui pdfnix-demo.pdf
+```
+
+The search prints `1,3`. The extracted PDF contains those two pages. The demo
+also includes an embedded RGB image for testing compression and image export.
+Choose another sample filename with `pdfnix demo -o example.pdf`.
+
+The executable and Python module share the same interface. Use `python -m pdfnix`
+inside the environment where PDFNix is installed. Running without arguments
+prints help when input or output is redirected.
+
+## Upgrading from pdfx-local
+
+Install PDFNix separately, update your scripts to use `pdfnix` in place of
+`pdfx-local` or the original `pdfx` command, and change Python imports from
+`pdfx_local` to `pdfnix`. Existing subcommands and flags still work. For shell
+completion, use `PDFNIX_SHELL` and run `pdfnix --install-completion`.
+
+If you have no PDFNix preferences yet, PDFNix reads the previous
+`pdfx-local/config.toml` or the file named by `PDFX_LOCAL_CONFIG`.
+Run `pdfnix config list` to inspect those settings, then `pdfnix config init` to
+save them under the new name. The old file stays intact. A new configuration
+file, `PDFNIX_CONFIG` or an explicit `--config` takes precedence.
 
 ## Command options
 
@@ -46,7 +93,7 @@ diagnostics and keeps requested data visible even with `--quiet`.
 
 ## Interactive terminal interface
 
-Run `pdfnix tui` in a terminal to browse all 29 tools. Pass a PDF or image
+Run `pdfnix tui` in a terminal to browse all 30 tools. Pass a PDF or image
 to fill compatible inputs automatically, or pass a folder to start browsing
 there. The working folder stays the same, so relative output paths start where
 you launched the TUI.
@@ -426,4 +473,8 @@ appropriate completion file or shell profile. Restart your shell afterward.
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Distributed under the [MIT license](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests and release builds.
+The [changelog](CHANGELOG.md) covers the transition to PDFNix.
+The project uses Typer, Rich, prompt-toolkit, pikepdf, pypdfium2 and Pillow.
+
+Released under the [MIT license](LICENSE).

@@ -74,6 +74,10 @@ jobs:
           python -m pdfnix --help
           pdfnix --version
           pdfnix doctor --json
+          pdfnix demo
+          test "$(pdfnix search pdfnix-demo.pdf Invoice --format pages)" = "1,3"
+          pdfnix extract pdfnix-demo.pdf --contains Invoice -o invoices.pdf
+          python -m pdfnix check invoices.pdf --json
 
   tests:
     needs: policy

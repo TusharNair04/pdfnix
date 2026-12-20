@@ -82,3 +82,26 @@ installed distribution on Linux, macOS and Windows.
 Include the use case, a minimal reproduction, the OS and Python version, expected
 and observed results, and checks run. For changes to file handling, describe what
 happens if the operation fails or the destination already exists.
+
+## Build a local release
+
+The version lives in `src/pdfnix/__init__.py`. Update the changelog and the
+wheel example in the README when changing it. After the checks above, run
+`python scripts/release.py` from the checkout. The build prepares four files
+in `dist/` without publishing them.
+
+- The wheel installs the CLI and TUI.
+- The source distribution supports rebuilding the Python package.
+- The source ZIP extracts to `PDFNix/` and includes tests, CI and release tooling.
+- `SHA256SUMS` records checksums for the three artifacts.
+
+From `dist/`, run `shasum -a 256 -c SHA256SUMS` on macOS or
+`sha256sum --check SHA256SUMS` on Linux. On Windows, compare the output of
+`Get-FileHash -Algorithm SHA256` for each artifact with the manifest.
+
+Install the wheel in a fresh virtual environment. Run `python -m pip check` and
+`python -m pytest -o pythonpath= -q` from the checkout using that environment.
+From a new working directory, verify `pdfnix --version`, `python -m pdfnix --help`,
+`pdfnix doctor --json` and the README quick start. Confirm that launching
+`pdfnix` in a terminal opens the menu. Check CI for each target platform before
+publishing any release.
