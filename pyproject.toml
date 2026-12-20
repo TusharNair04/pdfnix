@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "pdfnix"
 dynamic = ["version"]
 description = "All your PDF tools in one CLI. Fully local."
-keywords = ["pdf", "cli", "offline", "pdf-editor"]
+keywords = ["pdf", "cli", "tui", "offline", "pdf-editor"]
 classifiers = [
   "Environment :: Console",
   "Intended Audience :: End Users/Desktop",
@@ -24,6 +24,7 @@ dependencies = [
   "pypdfium2>=4.30",
   "Pillow>=10.0",
   "rich>=13.0",
+  "prompt-toolkit>=3.0.48,<4",
 ]
 
 [project.scripts]

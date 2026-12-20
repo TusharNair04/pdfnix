@@ -25,6 +25,10 @@ def _forward(ctx: Any, param: Any, value: Any) -> None:
         ctx.find_root().params[param.name] = value
 
 
+def _interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
 class GlobalGroup(TyperGroup):
     """Let Typer parse shared flags on either side of the command name."""
 
@@ -58,7 +62,7 @@ class GlobalGroup(TyperGroup):
 
     def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
         if not args and not ctx.resilient_parsing:
-            args = ["--help"]
+            args = ["tui"] if _interactive() else ["--help"]
         tokens = args[: args.index("--")] if "--" in args else args
         ctx.meta["json_requested"] = "--json" in tokens
         ctx.meta["preview"] = "--dry-run" in tokens
@@ -93,7 +97,7 @@ app = typer.Typer(
     context_settings={"help_option_names": ["-h", "--help"]},
     pretty_exceptions_show_locals=False,
     help=f"PDFNix · {MOTTO}",
-    epilog="Try pdfnix info report.pdf --json or pdfnix split report.pdf --dry-run.",
+    epilog="Run pdfnix for the interactive menu.",
 )
 
 
@@ -487,6 +491,24 @@ def preferences(
         typer.echo(f"{ui.config_source}\n{config.render(settings)}", nl=False)
     elif not ui.flags.quiet:
         typer.echo(f"{'Would write' if ui.flags.dry_run else 'Saved'} {path}")
+
+
+@command("tui", "Interactive")
+def tui(
+    ctx: typer.Context,
+    path: Annotated[Path | None, typer.Argument(help="Starting PDF, image or folder.")] = None,
+) -> None:
+    """Open the interactive terminal interface. Type to filter tools, then press Enter."""
+    ui: Terminal = ctx.obj
+    if ui.flags.json_output or not _interactive():
+        raise PDFNixError("The TUI needs an interactive terminal without --json.")
+    if path is not None:
+        path = path.expanduser().absolute()
+        if not (path.is_file() or path.is_dir()):
+            raise PDFNixError(f"File or directory not found: {path}")
+    from .tui import launch
+
+    launch(app, ui, path)
 
 
 app.add_typer(edit_cli.commands)
