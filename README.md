@@ -2,7 +2,7 @@
 
 **All your PDF tools in one CLI. Fully local.**
 
-## Document tools and batch operations
+## Interactive terminal menu
 
 This preview is under review for PDFNix 1.0. Use Python 3.11 or newer. From a
 checkout run `pipx install .` or `python -m pip install .` in a virtual environment.
@@ -18,6 +18,7 @@ pdfnix watermark report.pdf --text DRAFT
 pdfnix search report.pdf Invoice
 pdfnix compress report.pdf --preset email
 pdfnix batch check documents
+pdfnix tui report.pdf
 ```
 
 ## Command options
@@ -42,6 +43,56 @@ The following flags work before or after a subcommand.
 Multi-page and multi-file operations show progress on interactive stderr.
 Use `--quiet` or `--verbose` individually. JSON mode suppresses progress and human
 diagnostics and keeps requested data visible even with `--quiet`.
+
+## Interactive terminal interface
+
+Run `pdfnix tui` in a terminal to browse all 29 tools. Pass a PDF or image
+to fill compatible inputs automatically, or pass a folder to start browsing
+there. The working folder stays the same, so relative output paths start where
+you launched the TUI.
+
+```sh
+pdfnix tui
+pdfnix tui report.pdf
+pdfnix tui ~/Documents --dry-run
+```
+
+For a first edit, open `pdfnix tui report.pdf`, type `rotate` and press
+**Enter**. Move down to **Pages**, press **Enter**, clear the default with
+**Ctrl+U**, type `even` and press **Enter** again. **Ctrl+P** previews the
+destination. Return to the form with **Esc**. **Ctrl+R** opens a review of
+the operation. Check the settings and output path, then press **Enter** to
+write the file or **Esc** to cancel.
+
+| Key | Action |
+| --- | --- |
+| Type a name | Filter tools or the current folder |
+| ↑ / ↓ or Tab / Shift+Tab | Move between rows |
+| Enter | Open a tool, edit a field, select a file or confirm a review |
+| ← / → | Cycle through choices and switches |
+| Ctrl+O | Choose a starting source from the menu, or browse for a path in a form |
+| Space | Mark files in order for merge or images-to-pdf |
+| Ctrl+E | Type a path manually while its field is selected |
+| Ctrl+L | Reset the selected field |
+| Ctrl+P | Check settings and preview destinations without writing |
+| Ctrl+R | Run a read-only tool or review changes before writing |
+| Page Up / Page Down | Scroll long lists and results |
+| M / O | From results, return to the menu or use a single output PDF as the next input |
+| Esc | Cancel editing, clear a filter or go back |
+| Q | Quit from the unfiltered menu, a form or the results screen |
+
+For multiple inputs, mark files with **Space** and select **Use selected
+files** at the top of the list. The numbers next to filenames show the order.
+The file picker hides dotfiles. Use **Ctrl+E** on a path field for hidden files.
+
+Passwords are masked and passed directly to the command in memory. Successful
+runs clear the password fields. **Replace existing** starts off unless you launch
+with `--force`. A session started with `--dry-run` cannot write files. Previews
+show planned operations and paths. Use `to-images` to see rendered pages.
+
+The TUI requires interactive input and output. For scripts and `--json`, use
+the individual commands below. The TUI respects `--config`, `--no-color` and
+`--no-progress`.
 
 ## CLI usage
 

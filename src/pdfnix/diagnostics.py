@@ -11,6 +11,7 @@ def diagnose() -> dict[str, Any]:
     for package, module in (
         ("typer", "typer"),
         ("rich", "rich"),
+        ("prompt-toolkit", "prompt_toolkit"),
         ("pikepdf", "pikepdf"),
         ("Pillow", "PIL.Image"),
         ("pypdfium2", "pypdfium2"),
