@@ -83,6 +83,7 @@ def test_crop_units_and_rotation(invoices: Path) -> None:
 def test_resize_preserves_text_and_visual_content(invoices: Path) -> None:
     invoke("resize", invoices, "--size", "400x400pt", "--fit")
     assert widths("resized.pdf") == [400, 400, 400]
+    assert invoke("compare", invoices, "resized.pdf", "--mode", "text")["equal"]
     invoke("to-images", "resized.pdf", "--dpi", "72")
     with Image.open("pages/page-001.png") as img:
         assert img.size == (400, 400)
@@ -141,6 +142,36 @@ def test_invalid_edits(document: Path, invoices: Path, args: list[str]) -> None:
     assert set(Path(".").iterdir()) == {document, invoices}
 
 
+def test_marking_preserves_original_text(invoices: Path) -> None:
+    invoke("number", invoices, "--format", "Sheet {page} of {total}", "--pages", "even")
+    invoke("watermark", "numbered.pdf", "--text", "DRAFT (A)", "--angle", "30", "--pages", "odd")
+    data = invoke("to-text", "watermarked.pdf")
+    for item, label in zip(data["pages"], ["Invoice A", "Receipt", "Invoice B"], strict=True):
+        assert label in item["text"]
+        assert ("DRAFT (A)" in item["text"]) == (item["page"] != 2)
+        assert ("Sheet 2 of 3" in item["text"]) == (item["page"] == 2)
+    assert invoke("check", "watermarked.pdf")["valid"]
+
+
+def test_transparent_image_watermark_and_extraction(invoices: Path) -> None:
+    image = Image.new("RGBA", (64, 32), (255, 0, 0, 255))
+    image.putpixel((0, 0), (0, 0, 0, 0))
+    image.save("logo.png")
+    invoke("watermark", invoices, "--image", "logo.png", "--opacity", "0.5", "--pages", "1")
+    changes = invoke("compare", invoices, "watermarked.pdf")
+    assert changes["visual_changes"] == [1]
+    assert changes["text_changes"] == []
+    invoke("to-images", "watermarked.pdf", "--dpi", "72", "--pages", "1")
+    with Image.open("pages/page-001.png") as rendered:
+        rgb = rendered.getpixel((110, 150))
+        assert isinstance(rgb, tuple) and rgb[0] == 255 and 120 <= rgb[1] <= 135
+    result = invoke("extract-images", "watermarked.pdf")
+    assert len(result["outputs"]) == 1
+    with Image.open(result["outputs"][0]) as logo:
+        assert logo.size == (64, 32)
+        assert logo.convert("RGBA").getpixel((0, 0)) == (0, 0, 0, 0)
+
+
 @pytest.mark.parametrize(
     "args",
     [
@@ -151,6 +182,9 @@ def test_invalid_edits(document: Path, invoices: Path, args: list[str]) -> None:
         ["reverse", "sample.pdf"],
         ["watermark", "sample.pdf", "--text", "Test"],
         ["number", "sample.pdf"],
+        ["metadata", "clear", "sample.pdf"],
+        ["compress", "sample.pdf"],
+        ["to-text", "sample.pdf"],
     ],
 )
 def test_edits_respect_preview_and_input_guards(

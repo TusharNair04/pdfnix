@@ -2,7 +2,7 @@
 
 **All your PDF tools in one CLI. Fully local.**
 
-## Page editing and marking
+## Document tools and batch operations
 
 This preview is under review for PDFNix 1.0. Use Python 3.11 or newer. From a
 checkout run `pipx install .` or `python -m pip install .` in a virtual environment.
@@ -15,6 +15,9 @@ pdfnix split report.pdf --every 2 --dry-run
 pdfnix extract report.pdf --pages 1,3 -o selected.pdf
 pdfnix resize report.pdf --size A4
 pdfnix watermark report.pdf --text DRAFT
+pdfnix search report.pdf Invoice
+pdfnix compress report.pdf --preset email
+pdfnix batch check documents
 ```
 
 ## Command options
@@ -58,6 +61,238 @@ Allow enough space for the batch and backups. On filesystems without hard links,
 a new file is copied into an exclusively created destination. Wait for the command
 to finish before reading it. A preview checks the planned operation without
 writing files. It cannot predict failures such as running out of disk space.
+
+### Scripting
+
+A successful command returns 0. Processing errors return 1, and syntax errors
+return 2. In JSON mode, results go to stdout and errors go to stderr. A failed
+`doctor` or `batch check` returns 1 with its diagnostic report on stdout.
+`check` also returns 1 for structural warnings and sends the JSON report to
+stdout when it could open the file. Missing optional programs are informational.
+
+```sh
+pdfnix --json split input.pdf --every 5 -o chunks --dry-run
+```
+
+For a five-page input, the preview has this shape.
+
+```json
+{
+  "ok": true,
+  "command": "split",
+  "dry_run": true,
+  "outputs": ["/work/chunks/pages-001-005.pdf"]
+}
+```
+
+`info --json` includes the file path, byte size, integer page count, PDF version,
+encryption flag and available XMP fields.
+
+## Examples
+
+Run `pdfnix COMMAND --help` for command-specific options.
+
+### Inspect and edit
+
+```sh
+pdfnix info input.pdf
+pdfnix merge a.pdf b.pdf c.pdf -o merged.pdf
+pdfnix remove input.pdf --pages "2,4-6" -o cleaned.pdf
+pdfnix extract input.pdf --pages "1-3,8" -o excerpt.pdf
+pdfnix reorder input.pdf --pages "3,1,1,2,4-10" -o reordered.pdf
+pdfnix rotate input.pdf --pages "2,4-6" --degrees 90 -o rotated.pdf
+pdfnix split input.pdf -o split
+pdfnix split input.pdf -o chunks --every 10
+pdfnix insert report.pdf appendix.pdf --after 5 -o expanded.pdf
+pdfnix replace report.pdf --pages 2-4 --with updated.pdf -o revised.pdf
+pdfnix reverse input.pdf -o reversed.pdf
+pdfnix crop input.pdf --margin 10mm -o cropped.pdf
+pdfnix resize input.pdf --size A4 --fit -o resized.pdf
+```
+
+`insert` appends by default. Use `--after 0` to prepend, `--before N` to insert
+before a page, or `--pages` to select pages from the second PDF. `replace` takes
+one contiguous range and can replace it with any number of pages. Select those
+pages with `--source-pages`.
+
+`crop` accepts a single margin or four in top, right, bottom, left order, such
+as `--margin 5mm,0,10mm,0`. Measurements accept pt (default), mm, cm and in.
+`resize` centers the visible content and keeps its proportions by default.
+Use `--stretch` to fill the page or `--landscape` for horizontal paper.
+Sizes include A3, A4, A5, Letter, Legal, Tabloid and dimensions like `210x297mm`.
+Both commands accept `--pages`.
+
+Check bookmarks, links and interactive forms after copying or resizing pages.
+Document-level features may be lost when copying pages from another PDF.
+**Cropping hides content and leaves it in the file.** Removing or replacing
+pages drops direct bookmarks, but shared resources, references and attachments
+can still retain information. Use dedicated redaction software for confidential
+material.
+
+### Find and export text
+
+```sh
+pdfnix to-text report.pdf --pages 1-3
+pdfnix to-text report.pdf -o report.txt
+pdfnix search report.pdf 'Invoice' --format pages
+pdfnix search archive 'invoice' --ignore-case --recursive --json
+pdfnix extract report.pdf --contains 'invoice' -i -o invoices.pdf
+```
+
+These commands use the PDF's existing text layer. Image-only scans need OCR
+first. `to-text` separates pages with a form feed and writes UTF-8 files.
+Without `-o`, `--json` returns a list of page numbers and text under `pages`.
+`search` finds literal text and prints an excerpt for each matching page.
+For a single file, `--format pages` prints a selection such as `1,3,7`.
+Combine `extract --contains` with `--pages` to search within a selection.
+If no page matches, `search` succeeds with no results and `extract` exits with
+status 1 without creating a file.
+
+### Check, compare and edit metadata
+
+```sh
+pdfnix check report.pdf --json
+pdfnix compare original.pdf revised.pdf --mode both --dpi 96 --json
+pdfnix metadata show report.pdf
+pdfnix metadata set report.pdf --title 'Annual report' --author 'Team' -o titled.pdf
+pdfnix metadata clear titled.pdf -o cleared.pdf
+```
+
+`check` checks syntax and reports structural warnings. `compare` compares pages
+at the same position by extracted text, rendered pixels or both (the default).
+Use `--mode text` or `--mode visual` to run a single comparison. A completed
+comparison exits with status 0 even when differences exist. In JSON, inspect
+`equal`, `text_changes`, `visual_changes`, `added` and `removed`. Extra pages at
+the end of either file count as added or removed.
+
+`metadata set` updates the document information dictionary and XMP. It accepts
+title, author, subject, keywords, creator and producer. `metadata clear` removes
+these document-level metadata containers. Embedded files, images and annotations
+can still contain identifying information.
+
+### Watermark and number pages
+
+```sh
+pdfnix watermark report.pdf --text DRAFT --angle 35 --opacity 0.2 -o draft.pdf
+pdfnix watermark report.pdf --image logo.png --position top-right -o branded.pdf
+pdfnix number report.pdf --pages 2- --start 0 --format 'Page {page} of {total}' -o numbered.pdf
+```
+
+`--start` sets the number for the first page of the document. The example skips
+the cover and prints 1 on page 2. `{total}` counts the entire document, including
+skipped pages. The default positions are center for watermarks and bottom-center
+for numbers. Both accept `--position`, `--pages` and `--font-size` for text.
+Text marks use single-line Windows-1252 characters. For other scripts, use an
+image watermark. PNG transparency is supported.
+
+### Convert
+
+```sh
+pdfnix to-images input.pdf -o pages --dpi 200
+pdfnix to-images input.pdf -o selected --pages "1-3,7" --dpi 300
+pdfnix to-images input.pdf -o photos --format jpg --quality 90
+pdfnix extract-images input.pdf -o originals --pages 1-3
+pdfnix images-to-pdf page1.png page2.png page3.jpg -o images.pdf
+```
+
+`to-images` renders whole pages. `extract-images` exports embedded image
+objects as native-resolution PNGs, including images inside forms. A reused
+object appears once per selected page. Inline images are skipped.
+
+Rendered files use the original page numbers, such as `page-003.png`.
+Customize output filenames for both `split` and `to-images` with `--output-template`.
+
+```sh
+pdfnix split input.pdf --every 3 --output-template "{stem}-{start}-{end}.{ext}"
+pdfnix to-images input.pdf --pages even --output-template "{stem}-{page}.{ext}"
+```
+
+`{stem}` is the input name without its extension. `{page}` and `{start}` are the first
+page in a chunk and `{end}` is the last. Numbers are padded to at least three digits.
+Use `{ext}` for the output extension. Each name must be unique, stay within the
+chosen directory and end with the correct extension.
+
+Image inputs include PNG, JPEG, WebP and TIFF. The first frame of each file becomes one PDF
+page. Transparent areas are flattened onto white.
+
+### Compress a PDF
+
+```sh
+pdfnix compress report.pdf --preset lossless -o archive.pdf
+pdfnix compress report.pdf --preset email --target-size 2MB -o small.pdf --json
+pdfnix compress scans.pdf --dpi 120 --quality 75 --grayscale -o scans-small.pdf
+```
+
+| Preset | Image resolution limit (DPI) | JPEG quality |
+| --- | ---: | ---: |
+| `lossless` | Original | Original |
+| `print` | 300 | 90 |
+| `balanced` (default) | 150 | 80 |
+| `email` | 120 | 70 |
+| `maximum` | 72 | 50 |
+
+Use `lossless` to recompress streams without re-encoding images. Other presets
+can reduce image quality. They keep text and vector graphics and operate on
+eligible 8-bit RGB and grayscale images. Masks and color-managed images are
+skipped. `--grayscale` affects eligible images only. The DPI limit uses the
+longest edge of the largest page using each image. Override preset values
+with `--dpi` and `--quality` for lossy compression.
+
+`--target-size` is best effort. The command tries lossless compression first
+unless grayscale conversion is requested. Lossy presets can then try lower
+resolutions and quality settings. An unreachable target still produces the
+smallest result found and exits successfully. Check `target_met` and
+`output_bytes` in JSON when enforcing an upload limit.
+
+### Process a directory
+
+```sh
+pdfnix batch check inbox --recursive --json
+pdfnix batch compress inbox --preset email -o out --dry-run
+pdfnix batch compress inbox --preset email -o out --skip-existing
+pdfnix batch rotate inbox --degrees 90 --pages even -o rotated
+pdfnix batch to-text inbox -o texts
+```
+
+`batch` also supports `info`, `optimize` and `reverse`. It processes PDFs
+sequentially in sorted path order. `batch check` reports every file, including
+unreadable inputs. Writers stage all results before publishing them. If a
+file fails during processing, existing destinations remain unchanged.
+
+By default, writers use a directory named `batch-OPERATION`. With `--recursive`,
+the output directory is excluded from the input scan when it sits inside the
+source. Outputs share one directory, so duplicate destination names cause an
+error. Choose `--skip-existing` to leave existing files alone or `--force` to
+replace them.
+
+### Optimize and protect
+
+```sh
+pdfnix optimize input.pdf -o optimized.pdf
+pdfnix optimize input.pdf -o web.pdf --linearize
+pdfnix encrypt input.pdf -o protected.pdf
+pdfnix decrypt protected.pdf -o unlocked.pdf
+```
+
+`optimize` recompresses PDF streams without downsampling images. The file may grow,
+especially with `--linearize` for progressive loading.
+
+Use `pdfnix --ask-password info protected.pdf` to avoid putting an input
+password in shell history. PDF readers also accept `--password` (`-p`). `merge` uses one password across all protected
+inputs and accepts a mix of protected and plain PDFs. `encrypt` takes the new
+password via `-p` and accepts `--input-password` for an already encrypted source.
+`encrypt` and `decrypt` prompt with hidden input when the password is omitted.
+JSON mode never prompts. Passwords on the command line can appear in history
+and process listings. Keep them out of your preferences file.
+
+`remove`, `rotate`, `reverse`, `crop`, `resize`, `watermark`, `number`, `metadata`,
+`compress` and `optimize` retain the original encryption. `insert` and `replace`
+keep the base document's encryption. When only the second input is protected,
+they apply the same policy as `merge`, `extract`, `split` and `reorder`.
+Those commands use the supplied password for both user and owner access when
+copying protected inputs. Original permissions and separate owner passwords
+do not carry over. `decrypt` creates a plain PDF. Exported text and images are
+always unencrypted.
 
 ## Page selections
 
