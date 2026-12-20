@@ -12,7 +12,7 @@ from rich.table import Table
 from rich.text import Text
 from typer.core import TyperGroup, TyperOption
 
-from . import MOTTO, __version__, config, edit_cli
+from . import MOTTO, __version__, config, edit_cli, inspect_cli
 from .bindings import Dpi, InputPdf, LocalCommand, OutDir, Output, Pages, Password, Template
 from .completion import handle_completion
 from .diagnostics import diagnose
@@ -263,14 +263,35 @@ def remove_pages(
 def extract_pages(
     ctx: typer.Context,
     input_pdf: InputPdf,
-    pages: Pages,
+    pages: Annotated[
+        str | None, typer.Option("--pages", help="Pages to copy, including duplicates.")
+    ] = None,
+    contains: Annotated[
+        str | None, typer.Option("--contains", help="Copy pages containing literal text.")
+    ] = None,
+    ignore_case: Annotated[bool, typer.Option("--ignore-case", "-i")] = False,
     output: Output = Path("extracted.pdf"),
     password: Password = None,
 ) -> None:
-    """Copy selected pages, preserving order and duplicates."""
+    """Copy a page selection or pages containing a search phrase."""
     from . import documents
 
     ui: Terminal = ctx.obj
+    if contains is not None:
+        from .inspection import search
+
+        matches = search(
+            input_pdf,
+            contains,
+            pages=pages if pages is not None else "all",
+            ignore_case=ignore_case,
+            options=ui.options(password),
+        )
+        if not matches:
+            raise PDFNixError("No matching pages found.")
+        pages = ",".join(str(item["page"]) for item in matches)
+    elif pages is None or ignore_case:
+        raise PDFNixError("Choose --pages or --contains. Use --ignore-case with --contains.")
     documents.copy_pages(input_pdf, pages, output, options=ui.options(password))
     ui.created(output)
 
@@ -467,6 +488,7 @@ def preferences(
 
 
 app.add_typer(edit_cli.commands)
+app.add_typer(inspect_cli.commands)
 
 if __name__ == "__main__":
     app()
