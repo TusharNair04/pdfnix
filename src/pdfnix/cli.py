@@ -12,7 +12,7 @@ from rich.table import Table
 from rich.text import Text
 from typer.core import TyperGroup, TyperOption
 
-from . import MOTTO, __version__, config
+from . import MOTTO, __version__, config, edit_cli
 from .bindings import Dpi, InputPdf, LocalCommand, OutDir, Output, Pages, Password, Template
 from .completion import handle_completion
 from .diagnostics import diagnose
@@ -467,6 +467,8 @@ def preferences(
     elif not ui.flags.quiet:
         typer.echo(f"{'Would write' if ui.flags.dry_run else 'Saved'} {path}")
 
+
+app.add_typer(edit_cli.commands)
 
 if __name__ == "__main__":
     app()
