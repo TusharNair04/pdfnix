@@ -97,7 +97,7 @@ app = typer.Typer(
     context_settings={"help_option_names": ["-h", "--help"]},
     pretty_exceptions_show_locals=False,
     help=f"PDFNix · {MOTTO}",
-    epilog="Run pdfnix for the interactive menu.",
+    epilog="Run pdfnix for the interactive menu or pdfnix demo to create a sample PDF.",
 )
 
 
@@ -157,6 +157,16 @@ def main(
 
 def command(name: str, panel: str) -> Any:
     return app.command(name, cls=LocalCommand, rich_help_panel=panel)
+
+
+@command("demo", "Setup")
+def demo(ctx: typer.Context, output: Output = Path("pdfnix-demo.pdf")) -> None:
+    """Create a searchable four-page sample PDF with an embedded image."""
+    from .demo import create_sample
+
+    ui: Terminal = ctx.obj
+    create_sample(output, options=ui.options())
+    ui.created(output)
 
 
 @command("info", "Inspection")

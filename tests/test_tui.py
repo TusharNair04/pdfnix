@@ -54,7 +54,7 @@ def test_all_tools_have_working_forms(invoices: Path, document: Path) -> None:
         "batch": {"folder": ".", "password": "test"},
     }
     available = tools(app)
-    assert len(available) == 29
+    assert len(available) == 30
     for tool in available:
         form = Form(tool, invoices, Flags())
         form.values.update(settings.get(form.name, {}))

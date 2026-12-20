@@ -59,7 +59,7 @@ def _context(s: "Workspace") -> tuple[str, str, str]:
         tip = (
             "Type to filter by name or group."
             if s.source
-            else "Press Ctrl+O to choose a file or folder."
+            else "Type demo to create a sample PDF, or Ctrl+O to choose your own."
         )
         return str(tool.rich_help_panel), str(tool.help), tip
     if s.page == "browse" and s.browser:
