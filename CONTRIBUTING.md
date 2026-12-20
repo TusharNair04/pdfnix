@@ -61,6 +61,10 @@ installed distribution on Linux, macOS and Windows.
 - Use `documents.open_pdf` for pikepdf inputs and `editing.edit_pages` for
   per-page transformations. Check both plain and protected PDFs when adding
   a writer. Close PDFium handles promptly when reading or rendering pages.
+- The interactive menu builds its forms from Typer parameters. Check field
+  choices and write detection in `tui_tools.py` when adding commands. Keep
+  keyboard handling in `tui.py` and rendering in `tui_view.py`. Use the pipe
+  input examples in `tests/test_tui.py` to exercise the actual key bindings.
 - Reuse `pages.parse_pages` for selections and `files.stage_pdf` or
   `files.stage_outputs` for writes. Pass the resolved input paths and per-run
   `Options` so previews and input protection work with every command.
