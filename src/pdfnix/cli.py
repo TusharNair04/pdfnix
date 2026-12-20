@@ -92,12 +92,15 @@ class GlobalGroup(TyperGroup):
 app = typer.Typer(
     name="pdfnix",
     cls=GlobalGroup,
-    no_args_is_help=True,
+    subcommand_metavar="[COMMAND [ARGS]...]",
     add_completion=True,
     context_settings={"help_option_names": ["-h", "--help"]},
     pretty_exceptions_show_locals=False,
-    help=f"PDFNix · {MOTTO}",
-    epilog="Run pdfnix for the interactive menu or pdfnix demo to create a sample PDF.",
+    help=(
+        f"PDFNix · {MOTTO}\n\n"
+        "Run pdfnix with no arguments in a terminal to open the interactive menu."
+    ),
+    epilog="Run pdfnix demo to create a sample PDF.",
 )
 
 
