@@ -28,3 +28,47 @@ release tag only on a reviewed, merged commit on `main`.
 The gate runs the branch policy, formatting, lint, type checks, package build
 and tests on Linux, macOS and Windows. Reproduce failures with synthetic inputs.
 Never include personal documents, passwords, private paths or tokens in a PR.
+
+## Development setup
+
+Use Python 3.11 or newer. From a checkout, create an isolated environment.
+
+```sh
+python -m venv .venv
+```
+
+Activate it with `source .venv/bin/activate` on macOS and Linux or
+`.\.venv\Scripts\Activate.ps1` in Windows PowerShell. Install the project and run the checks.
+
+```sh
+python -m pip install -e ".[dev]"
+pdfnix --help
+python -m pytest -q
+ruff format --check src tests scripts
+ruff check src tests scripts
+pyright
+```
+
+Run `ruff format src tests scripts` to apply formatting. The local pytest configuration puts
+`src` first so changes are picked up immediately. CI also runs the suite against the
+installed distribution on Linux, macOS and Windows.
+
+## Making a change
+
+- Reuse `pages.parse_pages` for selections and `files.stage_pdf` or
+  `files.stage_outputs` for writes. Pass the resolved input paths and per-run
+  `Options` so previews and input protection work with every command.
+- Test both human and JSON output. Keep progress callbacks optional. Use temporary
+  config paths or the existing pytest fixture when exercising preference changes.
+- Raise `PDFNixError` when input is invalid. The CLI handles expected failures on stderr.
+- Keep processing offline. Generate test inputs in a temporary directory, using
+  the fixtures in `tests/conftest.py` as examples. Never include private documents
+  or real passwords in tests, issues or logs.
+- Add a regression test for bug fixes. Verify the saved PDF or image as well as the
+  command exit status. Update the README for changes to commands or file behavior.
+
+## Pull requests and bug reports
+
+Include the use case, a minimal reproduction, the OS and Python version, expected
+and observed results, and checks run. For changes to file handling, describe what
+happens if the operation fails or the destination already exists.
