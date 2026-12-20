@@ -55,6 +55,12 @@ installed distribution on Linux, macOS and Windows.
 
 ## Making a change
 
+- Put argument definitions in `src/pdfnix/cli.py`, `edit_cli.py` or
+  `inspect_cli.py`. Share Typer options through `bindings.py` and handle common
+  output in `terminal.py`. Keep PDF processing independent of Typer.
+- Use `documents.open_pdf` for pikepdf inputs and `editing.edit_pages` for
+  per-page transformations. Check both plain and protected PDFs when adding
+  a writer. Close PDFium handles promptly when reading or rendering pages.
 - Reuse `pages.parse_pages` for selections and `files.stage_pdf` or
   `files.stage_outputs` for writes. Pass the resolved input paths and per-run
   `Options` so previews and input protection work with every command.
