@@ -1,7 +1,13 @@
 """Public entry points, the practice document and configuration selection."""
 
 import json
+import os
+import select
+import subprocess
+import sys
+import sysconfig
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import pikepdf
@@ -28,6 +34,8 @@ def test_pdfnix_entry_points(monkeypatch: pytest.MonkeyPatch) -> None:
     assert help_result.exit_code == 0
     assert "PDFNix" in help_result.stdout and "demo" in help_result.stdout
     assert MOTTO in help_result.stdout
+    assert "[COMMAND [ARGS]...]" in help_result.stdout
+    assert "interactive menu" in help_result.stdout
     launches = []
 
     def launch(app: typer.Typer, ui: Terminal, path: Path | None) -> None:
@@ -39,6 +47,39 @@ def test_pdfnix_entry_points(monkeypatch: pytest.MonkeyPatch) -> None:
     assert runner.invoke(cli.app, ["tui", "."]).exit_code == 0
     assert runner.invoke(cli.app, ["--help"]).exit_code == 0
     assert launches == [("tui", None), ("tui", Path.cwd())]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Requires a POSIX pseudo-terminal")
+def test_installed_command_opens_menu(monkeypatch: pytest.MonkeyPatch) -> None:
+    import termios
+
+    command = Path(sysconfig.get_path("scripts")) / "pdfnix"
+    if not command.is_file():
+        pytest.skip("Install PDFNix in the test environment to exercise the console script")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    master, slave = os.openpty()
+    with (
+        os.fdopen(master, "r+b", buffering=0) as console,
+        os.fdopen(slave, "r+b", buffering=0) as tty,
+    ):
+        termios.tcsetwinsize(tty, (24, 80))
+        with subprocess.Popen([command], stdin=tty, stdout=tty) as process:
+            output = b""
+            sent_quit = False
+            deadline = monotonic() + 10
+            try:
+                # Keep draining the terminal through the final redraw on exit.
+                while process.poll() is None:
+                    assert monotonic() < deadline, output
+                    if select.select([console], [], [], 0.1)[0]:
+                        output += console.read(4096)
+                        if not sent_quit and b"Choose a tool" in output:
+                            console.write(b"q")
+                            sent_quit = True
+            finally:
+                if process.poll() is None:
+                    process.kill()
+            assert sent_quit and process.returncode == 0, output
 
 
 @pytest.mark.parametrize("custom_path", [False, True])
