@@ -1,0 +1,69 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pdfnix"
+dynamic = ["version"]
+description = "All your PDF tools in one CLI. Fully local."
+keywords = ["pdf", "cli", "tui", "offline", "pdf-editor"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Office/Business",
+]
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+  "typer>=0.27.2",
+  "pikepdf>=10.13",
+  "pypdfium2>=4.30",
+  "Pillow>=10.0",
+  "rich>=13.0",
+  "prompt-toolkit>=3.0.48,<4",
+]
+
+[project.scripts]
+pdfnix = "pdfnix.cli:app"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.14,<0.15", "pyright>=1.1.408", "hatchling>=1.27"]
+
+[tool.hatch.version]
+path = "src/pdfnix/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pdfnix"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "src/pdfnix/**/*.py",
+  "tests/**/*.py",
+  "README.md",
+  "CONTRIBUTING.md",
+  "CHANGELOG.md",
+  "LICENSE",
+  "pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "--strict-markers --strict-config"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pyright]
+include = ["src", "tests", "scripts"]
+pythonVersion = "3.11"
+typeCheckingMode = "standard"
