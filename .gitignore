@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# Tests and local tools
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.pyright/
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Local documents and credentials
+*.pdf
+*.pem
+*.key
+*.p12
+*.pfx

@@ -1,0 +1,50 @@
+name: PDFNix review policy
+
+on:
+  pull_request:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: pdfnix-owner-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: PDFNix owner review
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require the repository owner's approval for contributor changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_ID: ${{ github.event.repository.owner.id }}
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nocasematch
+          [[ "$GITHUB_REPOSITORY" == "TusharNair04/pdfnix" ]]
+          [[ "$OWNER_ID" =~ ^[1-9][0-9]*$ && "$AUTHOR_ID" =~ ^[1-9][0-9]*$ ]]
+          if [[ "$AUTHOR_ID" == "$OWNER_ID" ]]; then
+            echo "Owner-authored PR. Review the diff before merging."
+            exit 0
+          fi
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # GitHub lists reviews chronologically. Comments do not revoke an approval.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews?per_page=100" |
+            jq -se --arg owner "$OWNER_ID" --arg head "$HEAD_SHA" '
+              [.[][] | select((.user.id | tostring) == $owner)
+               | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")]
+              | last | .state == "APPROVED" and .commit_id == $head
+            ' >/dev/null || {
+              echo "::error::@TusharNair04 must approve the current commit before this PR can merge."
+              exit 1
+            }
