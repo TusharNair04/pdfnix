@@ -302,7 +302,10 @@ Use `{ext}` for the output extension. Each name must be unique, stay within the
 chosen directory and end with the correct extension.
 
 Image inputs include PNG, JPEG, WebP and TIFF. The first frame of each file becomes one PDF
-page. Transparent areas are flattened onto white.
+page. Photos are turned upright using their EXIF orientation. Transparent areas are
+flattened onto white. JPEG inputs are encoded as JPEG again. Other formats are stored
+without lossy compression, so large images can produce large files. Use `compress` to
+shrink the result.
 
 ### Compress a PDF
 
