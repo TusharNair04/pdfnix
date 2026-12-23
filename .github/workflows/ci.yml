@@ -50,20 +50,14 @@ jobs:
           python -m pdfnix check invoices.pdf --json
 
   tests:
-    # A 15-minute limit cancelled a macOS job that was still waiting for a runner.
-    timeout-minutes: 60
+    timeout-minutes: 15
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS runs after merging, in macos.yml. Its runners can take hours to become available.
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.12", "3.13", "3.14"]
-        # macOS runners are scarce, so test only the oldest and newest versions there.
-        exclude:
-          - os: macos-latest
-            python: "3.12"
-          - os: macos-latest
-            python: "3.13"
     steps:
       - uses: actions/checkout@v7
         with:

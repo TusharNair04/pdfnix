@@ -9,9 +9,12 @@ You can name the branch anything. Prefixes such as `fix/` and `docs/` are welcom
 @TusharNair04 reviews and merges pull requests. A pull request is ready to merge when
 the PDFNix gate passes, its conversations are resolved and it is up to date with `main`.
 
-The gate runs formatting, lint, type checks, the package build and tests on Linux,
-macOS and Windows. Reproduce failures with synthetic inputs. Never include personal
-documents, passwords, private paths or tokens in a pull request.
+The gate runs formatting, lint, type checks, the package build and tests on Linux and
+Windows. The macOS tests run after merging, because GitHub's macOS runners can take
+hours to become available. Maintainers can start them for any branch from the Actions tab.
+
+Reproduce failures with synthetic inputs. Never include personal documents, passwords,
+private paths or tokens in a pull request.
 
 Releases are tagged commits on `main`.
 
@@ -36,8 +39,8 @@ pyright
 ```
 
 Run `ruff format src tests scripts` to apply formatting. The local pytest configuration puts
-`src` first so changes are picked up immediately. CI also runs the suite against the
-installed distribution on Linux, macOS and Windows.
+`src` first so changes are picked up immediately. CI runs the suite against the
+installed distribution.
 
 ## Making a change
 
@@ -89,5 +92,5 @@ Install the wheel in a fresh virtual environment. Run `python -m pip check` and
 `python -m pytest -o pythonpath= -q` from the checkout using that environment.
 From a new working directory, verify `pdfnix --version`, `python -m pdfnix --help`,
 `pdfnix doctor --json` and the README quick start. Confirm that launching
-`pdfnix` in a terminal opens the menu. Check CI for each target platform before
-publishing any release.
+`pdfnix` in a terminal opens the menu. Before publishing a release, check that the
+PDFNix macOS workflow passed for the same commit. Rerun it if it was cancelled.
