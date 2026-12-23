@@ -280,7 +280,7 @@ the cover and prints 1 on page 2. `{total}` counts the entire document, includin
 skipped pages. The default positions are center for watermarks and bottom-center
 for numbers. Both accept `--position`, `--pages` and `--font-size` for text.
 Text marks use single-line Windows-1252 characters. For other scripts, use an
-image watermark. PNG transparency is supported.
+image watermark. PNG transparency is supported, and photos are turned upright.
 
 ### Convert
 
@@ -333,9 +333,10 @@ pdfnix compress scans.pdf --dpi 120 --quality 75 --grayscale -o scans-small.pdf
 
 Use `lossless` to recompress streams without re-encoding images. Other presets
 can reduce image quality. They keep text and vector graphics and operate on
-eligible 8-bit RGB and grayscale images. Masks and color-managed images are
-skipped. `--grayscale` affects eligible images only. The DPI limit uses the
-longest edge of the largest page using each image. Override preset values
+8-bit RGB and grayscale images, including transparent images and those with a color
+profile. CMYK, indexed-color, JPEG 2000 and black-and-white images are left as they are,
+and so are damaged images. `--grayscale` affects eligible images only. The DPI limit
+uses the longest edge of the largest page using each image. Override preset values
 with `--dpi` and `--quality` for lossy compression.
 
 `--target-size` is best effort. The command tries lossless compression first

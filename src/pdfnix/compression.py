@@ -3,13 +3,14 @@
 import math
 import re
 import shutil
+import zlib
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
 import pikepdf as pdf
-from PIL import Image
+from PIL import Image, ImageStat
 
 from .documents import open_pdf
 from .errors import PDFNixError
@@ -38,36 +39,119 @@ def _target_bytes(value: str | None) -> int | None:
     return int(size)
 
 
-def _recode(stream: pdf.Stream, limit: int, quality: int, grayscale: bool) -> bool:
-    # Avoid changing color management, masks or data interpreted by custom decode arrays.
-    space = str(stream.get("/ColorSpace"))
+def _items(value: Any) -> list[Any]:
+    """Several image settings can be a single value or an array."""
+    if value is None:
+        return []
+    return list(value) if isinstance(value, pdf.Array) else [value]
+
+
+def _channels(stream: pdf.Stream) -> int | None:
+    """Count the channels of an 8-bit image that JPEG can store without changing its meaning."""
+    space = stream.get("/ColorSpace")
+    detail = None
+    if isinstance(space, pdf.Array) and len(space) == 2:
+        # A color profile or calibration describes the samples and stays attached to them.
+        space, detail = space
+    if space == pdf.Name.ICCBased and isinstance(detail, pdf.Stream):
+        channels = int(detail.get("/N", 0))
+        if channels not in (1, 3) or not _is_default(detail.get("/Range"), channels):
+            return None
+    elif space in (pdf.Name.DeviceGray, pdf.Name.CalGray):
+        channels = 1
+    elif space in (pdf.Name.DeviceRGB, pdf.Name.CalRGB):
+        channels = 3
+    else:
+        return None
     if (
-        space not in ("/DeviceRGB", "/DeviceGray")
-        or stream.get("/BitsPerComponent") != 8
-        or any(key in stream for key in ("/Mask", "/SMask", "/Decode", "/ImageMask", "/Alternates"))
-        or str(stream.get("/Filter")) not in ("None", "/FlateDecode", "/DCTDecode")
-    ):
-        return False
-    if int(stream.Width) * int(stream.Height) > 80_000_000:
-        return False
-    with pdf.PdfImage(stream).as_pil_image() as image:
-        if image.mode not in ("RGB", "L"):
-            return False
-        image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
-        convert = grayscale and image.mode != "L"
-        encoded = BytesIO()
-        if convert:
-            with image.convert("L") as gray:
-                gray.save(encoded, "JPEG", quality=quality, optimize=True)
-        else:
-            image.save(encoded, "JPEG", quality=quality, optimize=True)
-        if not convert and encoded.tell() >= int(stream.Length):
-            return False
-        stream.write(encoded.getvalue(), filter=pdf.Name.DCTDecode)
-        stream.Width, stream.Height = image.size
-        stream.ColorSpace = (
-            pdf.Name.DeviceGray if grayscale or image.mode == "L" else pdf.Name.DeviceRGB
+        stream.get("/BitsPerComponent") != 8
+        or any(key in stream for key in ("/ImageMask", "/Alternates"))
+        # A color key hides exact colors, which JPEG does not keep.
+        or isinstance(stream.get("/Mask"), pdf.Array)
+        or not _is_default(stream.get("/Decode"), channels)
+        or any(
+            str(name) not in ("/FlateDecode", "/DCTDecode")
+            for name in _items(stream.get("/Filter"))
         )
+        # Pillow does not apply this instruction for reading JPEG colors.
+        or any("/ColorTransform" in (item or {}) for item in _items(stream.get("/DecodeParms")))
+    ):
+        return None
+    return channels
+
+
+def _is_default(ranges: Any, channels: int) -> bool:
+    return ranges is None or (isinstance(ranges, pdf.Array) and list(ranges) == [0, 1] * channels)
+
+
+def _load(stream: pdf.Stream) -> Image.Image | None:
+    """Read an image, or return None so that a damaged or unsupported one stays as it is."""
+    if int(stream.Width) * int(stream.Height) > 80_000_000:
+        return None
+    try:
+        image = pdf.PdfImage(stream).as_pil_image()
+        image.load()
+    except (pdf.PikepdfError, NotImplementedError, OSError, TypeError, ValueError):
+        return None
+    return image
+
+
+def _scale(image: Image.Image, limit: int) -> Image.Image:
+    """Reduce an image to a maximum edge, without tinting its visible edges with hidden colors."""
+    image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+    if image.mode not in ("LA", "RGBA"):
+        return image
+    visible = image.getchannel("A").point(lambda value: 255 if value else 0)
+    image = image.convert(image.mode.removesuffix("A"))
+    if visible.getextrema() in ((0, 0), (255, 255)):
+        return image
+    # JPEG blurs across edges, so replace hidden pixels with the average visible color.
+    average = tuple(round(value) for value in ImageStat.Stat(image, visible).mean)
+    return Image.composite(image, Image.new(image.mode, image.size, average), visible)
+
+
+def _recode(stream: pdf.Stream, limit: int, quality: int, grayscale: bool) -> bool:
+    channels = _channels(stream)
+    mask = stream.get("/SMask")
+    # A matte ties the colors and size of an image to its mask.
+    if channels is None or (isinstance(mask, pdf.Stream) and "/Matte" in mask):
+        return False
+    image = _load(stream)
+    # Pillow images include the transparency of a mask as an extra channel.
+    if image is None or image.mode.removesuffix("A") != ("L" if channels == 1 else "RGB"):
+        return False
+    image = _scale(image, limit)
+    convert = grayscale and channels != 1
+    if convert:
+        image = image.convert("L")
+    encoded = BytesIO()
+    image.save(encoded, "JPEG", quality=quality, optimize=True)
+    if not convert and encoded.tell() >= int(stream.Length):
+        return False
+    stream.write(encoded.getvalue(), filter=pdf.Name.DCTDecode)
+    stream.Width, stream.Height = image.size
+    if convert:
+        stream.ColorSpace = pdf.Name.DeviceGray
+    if "/Decode" in stream:
+        del stream["/Decode"]
+    return True
+
+
+def _shrink_mask(mask: pdf.Stream, limit: int) -> bool:
+    """Reduce a transparency mask without JPEG, which would leave specks around the edges."""
+    if _channels(mask) != 1 or "/Matte" in mask or max(int(mask.Width), int(mask.Height)) <= limit:
+        return False
+    image = _load(mask)
+    if image is None or image.mode != "L":
+        return False
+    image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+    data = zlib.compress(image.tobytes(), 9)
+    if len(data) >= int(mask.Length):
+        return False
+    mask.write(data, filter=pdf.Name.FlateDecode)
+    mask.Width, mask.Height = image.size
+    if "/Decode" in mask:
+        del mask["/Decode"]
     return True
 
 
@@ -76,7 +160,7 @@ def _attempt(
 ) -> int:
     with open_pdf(source, options.password) as doc:
         doc.remove_unreferenced_resources()
-        changed = 0
+        changed: set[tuple[int, int]] = set()
         if dpi:
             # A resource may occur on many sheets. Use the largest sheet as
             # the conservative maximum for its long edge across all uses.
@@ -91,8 +175,21 @@ def _attempt(
                     if key not in images or images[key][1] < limit:
                         images[key] = (obj, limit)
             for i, (obj, limit) in enumerate(images.values(), 1):
-                changed += int(_recode(obj, limit, quality, grayscale))
+                if _recode(obj, limit, quality, grayscale):
+                    changed.add(obj.objgen)
                 options.advance(i, len(images))
+            # Images can share a mask, so shrink masks after every image has used them.
+            masks: dict[tuple[int, int], tuple[pdf.Stream, int]] = {}
+            for obj, limit in images.values():
+                if isinstance(mask := obj.get("/SMask"), pdf.Stream):
+                    _, other = masks.get(mask.objgen, (mask, 0))
+                    masks[mask.objgen] = (mask, max(limit, other))
+            shrunk = {key for key, (mask, limit) in masks.items() if _shrink_mask(mask, limit)}
+            changed |= {
+                obj.objgen
+                for obj, _ in images.values()
+                if isinstance(mask := obj.get("/SMask"), pdf.Stream) and mask.objgen in shrunk
+            }
         doc.save(
             target,
             compress_streams=True,
@@ -100,7 +197,7 @@ def _attempt(
             object_stream_mode=pdf.ObjectStreamMode.generate,
             encryption=doc.is_encrypted,
         )
-        return changed
+        return len(changed)
 
 
 def compress(

@@ -1,10 +1,24 @@
 import json
+from collections.abc import Callable
+from contextlib import closing
+from decimal import Decimal
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import pikepdf as pdf
+import pypdfium2 as pdfium
 import pytest
-from PIL import Image
+from PIL import (
+    ExifTags,
+    Image,
+    ImageChops,
+    ImageCms,
+    ImageDraw,
+    ImageFilter,
+    ImageOps,
+    ImageStat,
+)
 from typer.testing import CliRunner
 
 from pdfnix.cli import app
@@ -273,3 +287,157 @@ def test_batch_protects_all_inputs_and_duplicate_names(invoices: Path) -> None:
     (child / invoices).write_bytes(original)
     result = cli("batch", "reverse", ".", "--recursive", "-o", "out", code=1)
     assert "Duplicate" in result["error"] and not Path("out").exists()
+
+
+def picture(size: tuple[int, int] = (900, 600)) -> Image.Image:
+    """Smooth enough for JPEG to help, but too detailed for lossless compression to win."""
+    return ImageOps.colorize(Image.effect_noise(size, 12), "navy", "gold")
+
+
+def save_picture(
+    path: str, image: Image.Image, mask: Image.Image | None = None, **entries: Any
+) -> None:
+    """Fill a 3 x 2 inch page with one image, on a light blue background."""
+    with pdf.Pdf.new() as doc:
+
+        def add(source: Image.Image, **extra: Any) -> pdf.Stream:
+            fields: dict[str, Any] = {
+                "Type": pdf.Name.XObject,
+                "Subtype": pdf.Name.Image,
+                "Width": source.width,
+                "Height": source.height,
+                "BitsPerComponent": 8,
+                "ColorSpace": pdf.Name.DeviceRGB if source.mode == "RGB" else pdf.Name.DeviceGray,
+            }
+            return doc.make_stream(source.tobytes(), **{**fields, **extra})
+
+        stream = add(image)
+        for key, value in entries.items():
+            stream[f"/{key}"] = value(doc) if callable(value) else value
+        if mask is not None:
+            stream.SMask = add(mask)
+        page = doc.add_blank_page(page_size=(216, 144))
+        page.Resources = pdf.Dictionary(XObject=pdf.Dictionary(Photo=stream))
+        page.Contents = doc.make_stream(
+            b"0.8 0.9 1 rg 0 0 216 144 re f q 216 0 0 144 0 0 cm /Photo Do Q"
+        )
+        doc.save(path)
+
+
+def rendered(path: str) -> Image.Image:
+    with closing(pdfium.PdfDocument(path)) as doc:
+        return doc[0].render(scale=2).to_pil().convert("RGB")
+
+
+def difference(first: str, second: str) -> float:
+    changes = ImageChops.difference(rendered(first), rendered(second))
+    return max(ImageStat.Stat(changes).mean)
+
+
+def icc_space(doc: pdf.Pdf) -> pdf.Array:
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    return pdf.Array([pdf.Name.ICCBased, doc.make_stream(profile, N=3)])
+
+
+def calibrated_space(doc: pdf.Pdf) -> pdf.Array:
+    white = pdf.Array([Decimal("0.9505"), 1, Decimal("1.089")])
+    return pdf.Array([pdf.Name.CalRGB, pdf.Dictionary(WhitePoint=white)])
+
+
+@pytest.mark.parametrize("space", [icc_space, calibrated_space])
+def test_compress_keeps_color_management(space: Callable[[pdf.Pdf], pdf.Array]) -> None:
+    save_picture("photo.pdf", picture(), ColorSpace=space)
+    result = cli("compress", "photo.pdf")
+    assert result["images_changed"] == 1 and result["reduction_percent"] > 80
+    assert difference("photo.pdf", "compressed.pdf") < 6
+    with pdf.open("photo.pdf") as before, pdf.open("compressed.pdf") as after:
+        assert not after.check_pdf_syntax()
+        old, new = (doc.pages[0].resources.XObject.Photo for doc in (before, after))
+        assert new.Filter == pdf.Name.DCTDecode and int(new.Width) == 450
+        assert new.ColorSpace == old.ColorSpace
+        assert b"ICC_PROFILE" not in new.read_raw_bytes()
+
+
+def test_compress_accepts_settings_written_in_full() -> None:
+    encoded = BytesIO()
+    picture().save(encoded, "JPEG", quality=95)
+    save_picture("photo.pdf", picture(), Decode=pdf.Array([0, 1, 0, 1, 0, 1]))
+    with pdf.open("photo.pdf", allow_overwriting_input=True) as doc:
+        stream = doc.pages[0].resources.XObject.Photo
+        stream.write(encoded.getvalue(), filter=pdf.Array([pdf.Name.DCTDecode]))
+        doc.save()
+    assert cli("compress", "photo.pdf")["images_changed"] == 1
+    assert difference("photo.pdf", "compressed.pdf") < 6
+
+
+@pytest.mark.parametrize("soft", [False, True])
+def test_compress_keeps_transparency(soft: bool) -> None:
+    mask = Image.new("L", (900, 600))
+    ImageDraw.Draw(mask).ellipse((90, 60, 810, 540), fill=255)
+    if soft:
+        mask = mask.filter(ImageFilter.GaussianBlur(20))
+    # Many programs store black where an image is transparent.
+    image = Image.composite(
+        picture(), Image.new("RGB", mask.size), mask.point(lambda a: 255 * bool(a))
+    )
+    save_picture("logo.pdf", image, mask)
+    result = cli("compress", "logo.pdf")
+    assert result["images_changed"] == 1 and result["reduction_percent"] > 80
+    assert difference("logo.pdf", "compressed.pdf") < 6
+    # The background shows through where the image is hidden, without a dark edge.
+    page = rendered("compressed.pdf")
+    assert page.getpixel((4, 4)) == rendered("logo.pdf").getpixel((4, 4))
+    with pdf.open("compressed.pdf") as doc:
+        assert not doc.check_pdf_syntax()
+        stream = doc.pages[0].resources.XObject.Photo
+        assert (int(stream.SMask.Width), stream.SMask.Filter) == (450, pdf.Name.FlateDecode)
+        assert isinstance(stream, pdf.Stream)
+        with pdf.PdfImage(stream).as_pil_image(apply_mask=False) as stored:
+            corner = stored.convert("L").getpixel((2, 2))
+            assert isinstance(corner, int) and corner > 60
+
+
+def test_compress_leaves_exact_colors_alone() -> None:
+    cases: dict[str, dict[str, Any]] = {
+        "inverted": {"Decode": pdf.Array([1, 0, 1, 0, 1, 0])},
+        "color-key": {"Mask": pdf.Array([0, 9, 0, 9, 0, 9])},
+    }
+    for name, entries in cases.items():
+        save_picture(f"{name}.pdf", picture(), **entries)
+        assert cli("compress", f"{name}.pdf", "--force")["images_changed"] == 0
+        assert cli("compare", f"{name}.pdf", "compressed.pdf")["equal"]
+
+
+def test_compress_skips_damaged_images() -> None:
+    save_picture("photo.pdf", picture(), Image.new("L", (900, 600), 128))
+    with pdf.open("photo.pdf") as doc:
+        page = doc.pages[0]
+        good = doc.make_stream(page.resources.XObject.Photo.read_bytes())
+        for key in ("Type", "Subtype", "Width", "Height", "BitsPerComponent", "ColorSpace"):
+            good[f"/{key}"] = page.resources.XObject.Photo[f"/{key}"]
+        page.resources.XObject.Good = good
+        page.contents_add(b"/Good Do")
+        page.resources.XObject.Photo.SMask.write(b"short")
+        doc.save("short-mask.pdf")
+        del page.resources.XObject.Photo["/SMask"]
+        page.resources.XObject.Photo.write(b"not a jpeg", filter=pdf.Name.DCTDecode)
+        doc.save("bad-jpeg.pdf")
+    for name in ("short-mask.pdf", "bad-jpeg.pdf"):
+        assert cli("compress", name, "--force")["images_changed"] == 1
+
+
+def test_watermark_applies_exif_orientation(document: Path) -> None:
+    logo = Image.new("RGB", (80, 40), "red")
+    logo.paste("blue", (40, 0, 80, 40))
+    exif = Image.Exif()
+    exif[ExifTags.Base.Orientation] = 6
+    logo.save("logo.png", exif=exif)
+    cli("watermark", document, "--image", "logo.png")
+    with pdf.open("watermarked.pdf") as doc:
+        ((_, form),) = doc.pages[0].resources.XObject.items()
+        stream = form.Resources.XObject.Logo
+        assert isinstance(stream, pdf.Stream)
+        assert (int(stream.Width), int(stream.Height)) == (40, 80)
+        with pdf.PdfImage(stream).as_pil_image() as image:
+            assert image.getpixel((20, 5)) == (255, 0, 0)
+            assert image.getpixel((20, 75)) == (0, 0, 255)
