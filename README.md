@@ -6,6 +6,9 @@ Merge reports, extract matching pages, compress scans or process a whole
 directory. Use the keyboard-driven menu or run commands from your shell.
 Your documents stay on your computer.
 
+![Terminal recording. PDFNix creates a sample PDF, extracts the pages that mention
+"Invoice", then opens the menu and compresses the sample from 27 KB to 7 KB.](https://raw.githubusercontent.com/TusharNair04/pdfnix/main/docs/demo.gif)
+
 ## Install
 
 Use Python 3.11 or newer on macOS, Linux or Windows. Install PDFNix in an isolated
