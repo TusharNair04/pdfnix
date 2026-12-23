@@ -1,5 +1,9 @@
-"""Pages that were deleted or not selected must not survive inside the saved file."""
+"""Copied pages bring their fields, links and bookmarks. Other pages leave nothing behind."""
 
+import json
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -9,6 +13,7 @@ import pytest
 from pikepdf import Array, Dictionary, Name, String
 from typer.testing import CliRunner
 
+import pdfnix
 from pdfnix.cli import app
 
 
@@ -295,3 +300,164 @@ def test_edits_omit_images_of_absent_pages(
         pdf.save("source.pdf")
     run(*args, "-o", "result.pdf")
     assert pages_mentioned("result.pdf") == kept
+
+
+def link_targets(pdf: pikepdf.Pdf) -> list[tuple[int, int | None]]:
+    """Page numbers of each link and the page it leads to."""
+    numbers = {page.obj.objgen: i for i, page in enumerate(pdf.pages, 1)}
+    found = []
+    for i, page in enumerate(pdf.pages, 1):
+        for item in page.obj.get("/Annots", []):
+            if item.Subtype == Name.Link:
+                target = item.Dest if "/Dest" in item else item.A.D
+                assert isinstance(target, Array)
+                found.append((i, numbers[target[0].objgen] if target[0] is not None else None))
+    return found
+
+
+def add_named_links(pdf: pikepdf.Pdf) -> None:
+    """Page 1 links to pages 2 and 3, and page 3 links to page 1, all by name."""
+    add_names(pdf)
+    for page, entries in [
+        (1, {"Dest": Name.two}),
+        (1, {"A": Dictionary(S=Name.GoTo, D=String("three"))}),
+        (3, {"Dest": Name.one}),
+    ]:
+        target = pdf.pages[page - 1].obj
+        link = Dictionary(Subtype=Name.Link, Rect=Array([0, 0, 9, 9]), **entries)
+        target.Annots = Array([*target.get("/Annots", []), pdf.make_indirect(link)])
+
+
+@pytest.mark.parametrize(
+    ("args", "output", "expected"),
+    [
+        (("extract", "source.pdf", "--pages", "1,3"), "extracted.pdf", [(1, None), (1, 2), (2, 1)]),
+        (("reorder", "source.pdf", "--pages", "3-1"), "reordered.pdf", [(1, 3), (3, 2), (3, 1)]),
+        (("split", "source.pdf", "--every", "2"), "split/pages-001-002.pdf", [(1, 2), (1, None)]),
+        (("insert", "blank.pdf", "source.pdf"), "inserted.pdf", [(2, 3), (2, 4), (4, 2)]),
+        (
+            ("merge", "source.pdf", "source.pdf"),
+            "merged.pdf",
+            [(1, 2), (1, 3), (3, 1), (4, 5), (4, 6), (6, 4)],
+        ),
+    ],
+)
+def test_named_links_follow_copied_pages(
+    blank: Path, args: tuple[str, ...], output: str, expected: list[tuple[int, int | None]]
+) -> None:
+    with new_pdf() as pdf:
+        add_named_links(pdf)
+        pdf.save("source.pdf")
+    run(*args)
+    with pikepdf.Pdf.open(output) as pdf:
+        assert link_targets(pdf) == expected
+
+
+def test_link_into_tags_does_not_copy_them() -> None:
+    with new_pdf() as pdf:
+        add_tags(pdf)
+        figure = pdf.Root.StructTreeRoot.K.K[1]
+        action = Dictionary(
+            S=Name.GoTo, D=Array([pdf.pages[1].obj, Name.Fit]), SD=Array([figure, Name.Fit])
+        )
+        link = Dictionary(Subtype=Name.Link, Rect=Array([0, 0, 9, 9]), A=action)
+        pdf.pages[0].obj.Annots = Array([pdf.make_indirect(link)])
+        pdf.save("source.pdf")
+    run("extract", "source.pdf", "--pages", "1")
+    assert pages_mentioned("extracted.pdf") == {1}
+
+
+def test_merge_keeps_bookmarks(blank: Path) -> None:
+    for name in ("one", "two"):
+        with new_pdf() as pdf:
+            add_names(pdf)
+            with pdf.open_outline() as outline:
+                chapter = pikepdf.OutlineItem(name, 0, color=(1, 0, 0))
+                chapter.bold = chapter.is_closed = True
+                chapter.children.append(pikepdf.OutlineItem("Named", String("three")))
+                site = Dictionary(S=Name.URI, URI=String("https://example.com"))
+                outline.root[:] = [chapter, pikepdf.OutlineItem("Site", action=site)]
+            pdf.save(f"{name}.pdf")
+    run("merge", "one.pdf", blank, "two.pdf")
+    with pikepdf.Pdf.open("merged.pdf") as pdf, pdf.open_outline() as outline:
+        pages = [page.obj.objgen for page in pdf.pages]
+        assert [item.title for item in outline.root] == ["one", "Site", "two", "Site"]
+        for chapter, site, start in [(*outline.root[:2], 0), (*outline.root[2:], 4)]:
+            assert chapter.color == (1, 0, 0) and chapter.bold and chapter.is_closed
+            assert isinstance(chapter.destination, Array)
+            assert pages.index(chapter.destination[0].objgen) == start
+            (named,) = chapter.children
+            assert named.title == "Named" and isinstance(named.destination, Array)
+            assert pages.index(named.destination[0].objgen) == start + 2
+            assert site.action is not None and site.action.URI == "https://example.com"
+
+
+def test_merge_ignores_damaged_bookmarks(blank: Path) -> None:
+    with new_pdf() as pdf:
+        item = pdf.make_indirect(Dictionary(Title=String("Damaged"), Dest=Dictionary()))
+        pdf.Root.Outlines = pdf.make_indirect(Dictionary(First=item, Last=item, Count=1))
+        pdf.save("source.pdf")
+    run("merge", "source.pdf", blank)
+    with pikepdf.Pdf.open("merged.pdf") as pdf:
+        assert len(pdf.pages) == 4 and "/Outlines" not in pdf.Root
+
+
+def test_merge_keeps_forms_apart() -> None:
+    for name, font in [("one", Name.Helvetica), ("two", Name.Courier), ("three", Name.Courier)]:
+        with new_pdf() as pdf:
+            add_form(pdf)
+            form = pdf.Root.AcroForm
+            form.DR = Dictionary(
+                Font=Dictionary(Helv=Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=font))
+            )
+            form.Fields[1].DA = String("0 g /Helv 9 Tf")
+            pdf.save(f"{name}.pdf")
+    run("merge", "one.pdf", "two.pdf", "three.pdf")
+    values = {
+        "item1": "private-1",
+        "item2": "private-2",
+        "item3": "private-3",
+    }
+    with pikepdf.Pdf.open("merged.pdf") as pdf:
+        assert fields(pdf) == {
+            name: value
+            for suffix in ("", "+1", "+2")
+            for name, value in [
+                *((f"person{suffix}.{key}", value) for key, value in values.items()),
+                (f"shared{suffix}", "both"),
+            ]
+        }
+        form = pdf.Root.AcroForm
+        assert len(form.CO) == 6
+        by_name = {str(field.T): field for field in form.Fields}
+        for suffix, font in [("", "/Helv"), ("+1", "/Helv_1"), ("+2", "/Helv_1")]:
+            # A copied button acts on the fields it came with, not on their namesakes.
+            targets = [str(name) for name in by_name[f"reset{suffix}"].A.Fields]
+            assert targets == [f"person{suffix}.item2"]
+            assert str(by_name[f"person{suffix}"].DA) == f"{font} 0 Tf 0 g"
+            assert str(by_name[f"shared{suffix}"].DA) == f"0 g {font} 9 Tf"
+        fonts = form.DR.Font
+        assert {name: str(font.BaseFont) for name, font in fonts.items()} == {
+            "/Helv": "/Helvetica",
+            "/Helv_1": "/Courier",
+        }
+
+
+def test_fields_missing_from_the_form_do_not_print_warnings() -> None:
+    with new_pdf() as pdf:
+        add_form(pdf)
+        pdf.save("connected.pdf")
+        del pdf.Root["/AcroForm"]
+        with pytest.warns(pikepdf.PageCopyWarning):
+            pdf.save("source.pdf")
+    # Warnings are errors in this test suite, so use a separate process.
+    package = str(Path(pdfnix.__file__).parents[1])
+    for args in (["rotate", "source.pdf"], ["merge", "source.pdf", "connected.pdf"]):
+        result = subprocess.run(
+            [sys.executable, "-m", "pdfnix", "--json", *args],
+            env={**os.environ, "PYTHONPATH": package},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0 and result.stderr == ""
+        assert json.loads(result.stdout)["ok"]

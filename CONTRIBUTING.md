@@ -50,9 +50,9 @@ installed distribution.
 - Use `documents.open_pdf` for pikepdf inputs and `editing.edit_pages` for
   per-page transformations. Check both plain and protected PDFs when adding
   a writer. Close PDFium handles promptly when reading or rendering pages.
-- Drop pages with `cleanup.delete_pages`. Call `cleanup.isolate_fields` before copying
-  pages to another PDF and `cleanup.adopt_fields` afterwards. They keep data from the
-  other pages out of the saved file.
+- Drop pages with `cleanup.delete_pages`. Call `cleanup.isolate_pages` before copying
+  pages to another PDF and `cleanup.adopt_fields` afterwards. They keep forms and links
+  working, and keep data from the other pages out of the saved file.
 - The interactive menu builds its forms from Typer parameters. Check field
   choices and write detection in `tui_tools.py` when adding commands. Keep
   keyboard handling in `tui.py` and rendering in `tui_view.py`. Use the pipe

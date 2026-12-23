@@ -1,11 +1,13 @@
-"""Keep the contents of deleted and unselected pages out of saved documents.
+"""Copy and delete pages along with the document data that belongs to them.
 
 A page stays in the file for as long as anything refers to it. Form fields, links,
 named destinations and accessibility tags all do, so dropping it from the page list
-isn't enough.
+isn't enough. Copied pages need the reverse: their own fields and link targets are
+stored outside the page, and have to be copied without those of other pages.
 """
 
-from collections.abc import Iterable, Iterator
+import re
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import pikepdf
@@ -34,24 +36,21 @@ def _erase(objects: Iterable[pikepdf.Object]) -> None:
             del obj[key]
 
 
-def isolate_fields(src: pikepdf.Pdf) -> None:
-    """Prepare to copy pages without the form fields shown on other pages.
+def isolate_pages(src: pikepdf.Pdf) -> None:
+    """Prepare to copy pages without data from the pages that are left behind.
 
     Copying a field also copies its parent, and through that every field in the same
     group. Remove the links to them here. adopt_fields() restores those that are needed.
     """
+    names = _named_destinations(src)
     seen: set[ObjectId] = set()
     pages = [page.obj for page in src.pages]
     annotations = _annotations(pages)
-    # Names need the parents, so settle them before the parents change.
     for holder in [*pages, *annotations]:
+        _link_directly(holder, names)
+        # Field names need the parents, so settle them before the parents change.
         for action in _form_actions(holder):
-            for key in ("/Fields", "/T"):
-                value = action.get(key)
-                if isinstance(value, Array):
-                    action[key] = Array([_field_name(item) for item in value])
-                elif value is not None:
-                    action[key] = _field_name(value)
+            _update_fields(action, _field_name)
     for annotation in annotations:
         parent = annotation.get("/Parent")
         while isinstance(parent, Dictionary) and _id(parent) not in seen:
@@ -61,8 +60,7 @@ def isolate_fields(src: pikepdf.Pdf) -> None:
             parent = parent.get("/Parent")
 
 
-def _form_actions(holder: pikepdf.Object) -> Iterator[pikepdf.Object]:
-    """Actions that refer to form fields, such as those of a reset button."""
+def _actions(holder: pikepdf.Object) -> Iterator[pikepdf.Object]:
     seen: set[ObjectId] = set()
     pending = [holder.get("/A"), *(action for _, action in holder.get("/AA", Dictionary()).items())]
     while pending:
@@ -72,8 +70,77 @@ def _form_actions(holder: pikepdf.Object) -> Iterator[pikepdf.Object]:
         seen |= {_id(action)} - {_DIRECT}
         following = action.get("/Next")
         pending.extend(following if isinstance(following, Array) else [following])
+        yield action
+
+
+def _form_actions(holder: pikepdf.Object) -> Iterator[pikepdf.Object]:
+    """Actions that refer to form fields, such as those of a reset button."""
+    for action in _actions(holder):
         if action.get("/S") in (Name.ResetForm, Name.SubmitForm, Name.Hide):
             yield action
+
+
+def _update_fields(action: pikepdf.Object, update: Callable[[Any], Any]) -> None:
+    for key in ("/Fields", "/T"):
+        value = action.get(key)
+        if isinstance(value, Array):
+            action[key] = Array([update(item) for item in value])
+        elif value is not None:
+            action[key] = update(value)
+
+
+def _named_destinations(doc: pikepdf.Pdf) -> dict[bytes | str, Any]:
+    names: dict[bytes | str, Any] = {}
+    legacy = doc.Root.get("/Dests")
+    if isinstance(legacy, Dictionary):
+        names.update(legacy.items())
+    for _, entries in _destination_leaves(doc):
+        names.update((bytes(key), target) for key, target in entries)
+    return names
+
+
+def _destination_leaves(
+    doc: pikepdf.Pdf,
+) -> Iterator[tuple[pikepdf.Object, list[tuple[Any, Any]]]]:
+    """Walk the name tree. pikepdf.NameTree cannot look up or delete UTF-16 names."""
+    seen: set[ObjectId] = set()
+    nodes = [doc.Root.get("/Names", Dictionary()).get("/Dests")]
+    while nodes:
+        node = nodes.pop()
+        if not isinstance(node, Dictionary) or _id(node) in seen:
+            continue
+        seen |= {_id(node)} - {_DIRECT}
+        nodes.extend(node.get("/Kids", []))
+        entries = list(node.get("/Names", []))
+        if entries:
+            pairs = zip(entries[::2], entries[1::2], strict=False)
+            yield node, [pair for pair in pairs if isinstance(pair[0], pikepdf.String)]
+
+
+def _link_directly(holder: pikepdf.Object, names: dict[bytes | str, Any]) -> None:
+    """Replace named destinations with the places they stand for.
+
+    The names are stored outside the page and can mean something else in another document.
+    """
+    targets = [(holder, "/Dest")]
+    for action in _actions(holder):
+        if action.get("/S") == Name.GoTo:
+            targets.append((action, "/D"))
+            # An alternative target within the accessibility tags, which are not copied.
+            if "/SD" in action:
+                del action["/SD"]
+    for owner, key in targets:
+        target = owner.get(key)
+        if isinstance(target, pikepdf.String):
+            target = names.get(bytes(target))
+        elif isinstance(target, Name):
+            target = names.get(str(target))
+        else:
+            continue
+        if isinstance(target, Dictionary):
+            target = target.get("/D")
+        if isinstance(target, Array):
+            owner[key] = Array(list(target))
 
 
 def _field_name(field: Any) -> Any:
@@ -90,18 +157,26 @@ def _field_name(field: Any) -> Any:
     return pikepdf.String(".".join(parts))
 
 
+def _copy(out: pikepdf.Pdf, src: pikepdf.Pdf, value: Any) -> Any:
+    if not isinstance(value, pikepdf.Object):
+        return value
+    return out.copy_foreign(value if value.is_indirect else src.make_indirect(value))
+
+
 def adopt_fields(out: pikepdf.Pdf, src: pikepdf.Pdf, pages: Iterable[pikepdf.Page]) -> None:
     """Rebuild the form for pages copied from src, so that their fields stay fillable."""
     source = src.Root.get("/AcroForm")
     if not isinstance(source, Dictionary):
         return
+    copied = [page.obj for page in pages]
+    annotations = _annotations(copied)
     roots: list[pikepdf.Object] = []
-    linked: set[ObjectId] = {_DIRECT}
-    for field in _annotations(page.obj for page in pages):
-        if field.get("/Subtype") != Name.Widget:
+    fields: dict[ObjectId, pikepdf.Object] = {}
+    for field in annotations:
+        if field.get("/Subtype") != Name.Widget or not field.is_indirect:
             continue
-        while _id(field) not in linked:
-            linked.add(_id(field))
+        while _id(field) not in fields:
+            fields[_id(field)] = field
             parent = field.get("/Parent")
             if not isinstance(parent, Dictionary):
                 roots.append(field)
@@ -113,34 +188,60 @@ def adopt_fields(out: pikepdf.Pdf, src: pikepdf.Pdf, pages: Iterable[pikepdf.Pag
     if not roots:
         return
 
-    def copy(value: Any) -> Any:
-        if not isinstance(value, pikepdf.Object):
-            return value
-        return out.copy_foreign(value if value.is_indirect else src.make_indirect(value))
-
     if "/AcroForm" not in out.Root:
         out.Root.AcroForm = out.make_indirect(Dictionary(Fields=Array()))
     form = out.Root.AcroForm
-    taken = {str(field.get("/T", "")) for field in form.get("/Fields", [])}
+    # The two documents can have different defaults.
     for root in roots:
-        name = title = str(root.get("/T", ""))
-        number = 1
-        while title in taken:
-            title = f"{name}+{number}"
-            number += 1
-        if title != name:
-            root.T = pikepdf.String(title)
-        # The two documents can have different defaults.
         for key in ("/DA", "/Q"):
             if key in source and key not in root:
-                root[key] = copy(source[key])
+                root[key] = _copy(out, src, source[key])
+    renamed = _rename_fields(roots, {str(f.get("/T", "")) for f in form.get("/Fields", [])})
+    if renamed:
+        for holder in [*copied, *annotations]:
+            for action in _form_actions(holder):
+                _update_fields(action, lambda name: _renamed_field(name, renamed))
     form.Fields = Array([*form.get("/Fields", []), *roots])
-    order = [copy(field) for field in source.get("/CO", []) if isinstance(field, Dictionary)]
-    order = [field for field in order if _id(field) in linked]
+    order = [_copy(out, src, f) for f in source.get("/CO", []) if isinstance(f, Dictionary)]
+    order = [field for field in order if _id(field) in fields]
     if order:
         form.CO = Array([*form.get("/CO", []), *order])
     if source.get("/NeedAppearances"):
         form.NeedAppearances = True
+    _adopt_fonts(out, src, form, source, fields.values())
+
+
+def _rename_fields(roots: list[pikepdf.Object], taken: set[str]) -> dict[str, str]:
+    """Fields with the same name share one value, so tell those of two documents apart."""
+    renamed: dict[str, str] = {}
+    names = {str(root.get("/T", "")) for root in roots}
+    for root in roots:
+        name = str(root.get("/T", ""))
+        if name in taken:
+            number = 1
+            while f"{name}+{number}" in taken | names:
+                number += 1
+            renamed[name] = f"{name}+{number}"
+            root.T = pikepdf.String(renamed[name])
+    return renamed
+
+
+def _renamed_field(name: Any, renamed: dict[str, str]) -> Any:
+    if not isinstance(name, pikepdf.String):
+        return name
+    root, dot, rest = str(name).partition(".")
+    return pikepdf.String(renamed.get(root, root) + dot + rest)
+
+
+def _adopt_fonts(
+    out: pikepdf.Pdf,
+    src: pikepdf.Pdf,
+    form: pikepdf.Object,
+    source: pikepdf.Object,
+    fields: Iterable[pikepdf.Object],
+) -> None:
+    """Copy the fonts used to fill in fields, renaming those that differ from existing ones."""
+    renamed: dict[str, str] = {}
     resources = source.get("/DR", Dictionary())
     for kind in ("/Font", "/Encoding"):
         for name, value in resources.get(kind, Dictionary()).items():
@@ -148,8 +249,54 @@ def adopt_fields(out: pikepdf.Pdf, src: pikepdf.Pdf, pages: Iterable[pikepdf.Pag
                 form.DR = Dictionary()
             if kind not in form.DR:
                 form.DR[kind] = Dictionary()
-            if name not in form.DR[kind]:
-                form.DR[kind][name] = copy(value)
+            existing = form.DR[kind]
+            title, number = name, 0
+            while title in existing and existing[title] != value:
+                number += 1
+                title = f"{name}_{number}"
+            if title not in existing:
+                existing[title] = _copy(out, src, value)
+            if kind == "/Font" and title != name:
+                renamed[name] = title
+    if not renamed:
+        return
+    for field in fields:
+        if "/DA" in field:
+            appearance = re.sub(
+                r"/[^\s/\[\]()<>{}%]+",
+                lambda match: renamed.get(match[0], match[0]),
+                str(field["/DA"]),
+            )
+            field.DA = pikepdf.String(appearance)
+
+
+def copy_bookmarks(out: pikepdf.Pdf, src: pikepdf.Pdf) -> list[pikepdf.OutlineItem]:
+    """Recreate the bookmarks of a document after copying its pages."""
+    try:
+        items = src.open_outline(max_depth=256).root
+    except (pikepdf.OutlineStructureError, ValueError):
+        return []  # Damaged bookmarks shouldn't stop the pages from being copied.
+    names = _named_destinations(src)
+
+    def copy(item: pikepdf.OutlineItem) -> pikepdf.OutlineItem:
+        target = Dictionary()
+        if item.destination is not None:
+            target.Dest = item.destination
+        elif item.action is not None:
+            target.A = item.action
+        _link_directly(target, names)
+        new = pikepdf.OutlineItem(
+            item.title,
+            destination=_copy(out, src, target.get("/Dest")),
+            action=_copy(out, src, target.get("/A")),
+            color=item.color,
+            flags=item.flags,
+        )
+        new.is_closed = item.is_closed
+        new.children = [copy(child) for child in item.children]
+        return new
+
+    return [copy(item) for item in items]
 
 
 def delete_pages(doc: pikepdf.Pdf, indices: Iterable[int]) -> None:
@@ -195,23 +342,14 @@ def _prune_destinations(doc: pikepdf.Pdf, pages: set[ObjectId]) -> set[bytes | s
                 names.add(key)
                 del legacy[key]
 
-    # pikepdf.NameTree cannot delete UTF-16 keys, so filter the leaves directly.
-    seen: set[ObjectId] = set()
-    nodes = [doc.Root.get("/Names", Dictionary()).get("/Dests")]
-    while nodes:
-        node = nodes.pop()
-        if not isinstance(node, Dictionary) or _id(node) in seen:
-            continue
-        seen |= {_id(node)} - {_DIRECT}
-        nodes.extend(node.get("/Kids", []))
-        entries = list(node.get("/Names", []))
+    for node, entries in _destination_leaves(doc):
         kept = []
-        for key, target in zip(entries[::2], entries[1::2], strict=False):
+        for key, target in entries:
             if _is_deleted(target, pages, set()):
                 names.add(bytes(key))
             else:
                 kept += [key, target]
-        if len(kept) < len(entries):
+        if len(kept) < 2 * len(entries):
             node.Names = Array(kept)
     return names
 

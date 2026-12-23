@@ -54,6 +54,7 @@ include = [
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "--strict-markers --strict-config"
+filterwarnings = ["error::pikepdf.PageCopyWarning"]
 
 [tool.ruff]
 line-length = 100

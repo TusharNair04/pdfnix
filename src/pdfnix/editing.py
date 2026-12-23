@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pikepdf as pdf
 
-from .cleanup import adopt_fields, delete_pages, isolate_fields
+from .cleanup import adopt_fields, delete_pages, isolate_pages
 from .documents import copy_protection, open_pdf
 from .errors import PDFNixError
 from .files import DEFAULT_OPTIONS, Options, input_file, stage_pdf
@@ -54,7 +54,7 @@ def splice(
             return
         if removed:
             delete_pages(doc, removed)
-        isolate_fields(src)
+        isolate_pages(src)
         for i, index in enumerate(selected):
             doc.pages.insert(offset + i, src.pages[index])
             options.advance(i + 1, len(selected))

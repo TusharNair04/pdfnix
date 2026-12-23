@@ -1,15 +1,19 @@
 """Operations on PDF documents. Paths are published only after a successful save."""
 
+import warnings
 from collections.abc import Sequence
 from contextlib import ExitStack
 from pathlib import Path
 
 import pikepdf
 
-from .cleanup import adopt_fields, delete_pages, isolate_fields
+from .cleanup import adopt_fields, copy_bookmarks, delete_pages, isolate_pages
 from .errors import PDFNixError
 from .files import DEFAULT_OPTIONS, Options, input_file, output_name, stage_outputs, stage_pdf
 from .pages import parse_pages
+
+# pikepdf suggests other functions to developers when a form has disconnected fields.
+warnings.filterwarnings("ignore", category=pikepdf.PageCopyWarning)
 
 
 def open_pdf(path: Path, password: str | None) -> pikepdf.Pdf:
@@ -64,14 +68,23 @@ def merge(inputs: Sequence[Path], output: Path, *, options: Options = DEFAULT_OP
         ExitStack() as stack,
     ):
         protected = False
+        bookmarks: list[pikepdf.OutlineItem] = []
         for number, path in enumerate(paths, 1):
             src = stack.enter_context(open_pdf(path, options.password))
             protected |= src.is_encrypted
             if target:
-                out.pages.extend(src.pages)
+                isolate_pages(src)
+                start = len(out.pages)
+                for page in src.pages:
+                    out.pages.append(page)
+                adopt_fields(out, src, out.pages[start:])
+                bookmarks += copy_bookmarks(out, src)
                 options.advance(number, len(paths))
         encryption = copy_protection(protected, options)
         if target:
+            if bookmarks:
+                with out.open_outline(max_depth=256) as outline:
+                    outline.root.extend(bookmarks)
             out.remove_unreferenced_resources()
             out.save(target, encryption=encryption)
 
@@ -86,7 +99,7 @@ def copy_pages(
         encryption = copy_protection(src.is_encrypted, options)
         with stage_pdf(output, [path], options) as target, pikepdf.Pdf.new() as out:
             if target:
-                isolate_fields(src)
+                isolate_pages(src)
                 for number, index in enumerate(indices, 1):
                     out.pages.append(src.pages[index])
                     options.advance(number, len(indices))
@@ -134,7 +147,7 @@ def split(
         ]
         encryption = copy_protection(src.is_encrypted, options)
         with stage_outputs(outputs, inputs=[path], options=options) as targets:
-            isolate_fields(src)
+            isolate_pages(src)
             for index, target in enumerate(targets):
                 start, end = chunks[index]
                 with pikepdf.Pdf.new() as out:
