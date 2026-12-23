@@ -2,8 +2,7 @@ name: PDFNix CI
 
 on:
   pull_request:
-    branches: [develop, main]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    branches: [main]
 
 permissions:
   contents: read
@@ -13,36 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  policy:
-    name: Branch policy
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - name: Validate PR source and target
-        shell: bash
-        env:
-          HEAD_BRANCH: ${{ github.head_ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_BRANCH: ${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-          case "$BASE_BRANCH:$HEAD_BRANCH" in
-            main:develop|develop:main)
-              if [[ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]]; then
-                echo "::error::Release and synchronization PRs must come from this repository."
-                exit 1
-              fi
-              ;;
-            develop:feature/*|develop:fix/*|develop:docs/*|develop:chore/*|develop:test/*|develop:refactor/*|develop:ci/*)
-              ;;
-            *)
-              echo "::error::Use a topic branch into develop. Only develop can target main."
-              exit 1
-              ;;
-          esac
-
   quality:
-    needs: policy
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -80,14 +50,20 @@ jobs:
           python -m pdfnix check invoices.pdf --json
 
   tests:
-    needs: policy
-    timeout-minutes: 15
+    # A 15-minute limit cancelled a macOS job that was still waiting for a runner.
+    timeout-minutes: 60
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.12", "3.13", "3.14"]
+        # macOS runners are scarce, so test only the oldest and newest versions there.
+        exclude:
+          - os: macos-latest
+            python: "3.12"
+          - os: macos-latest
+            python: "3.13"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -103,15 +79,15 @@ jobs:
 
   gate:
     name: PDFNix gate
+    # Always run. GitHub treats a skipped required check as passing.
     if: ${{ always() }}
-    needs: [policy, quality, tests]
+    needs: [quality, tests]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - name: Require every prerequisite to succeed
         env:
-          POLICY: ${{ needs.policy.result }}
           QUALITY: ${{ needs.quality.result }}
           TESTS: ${{ needs.tests.result }}
         run: |
-          test "$POLICY" = success && test "$QUALITY" = success && test "$TESTS" = success
+          test "$QUALITY" = success && test "$TESTS" = success
