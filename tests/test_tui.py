@@ -12,6 +12,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.styles import default_ui_style, merge_styles
 from typer.testing import CliRunner
 
 from pdfnix import MOTTO
@@ -20,7 +21,7 @@ from pdfnix.errors import PDFNixError
 from pdfnix.terminal import Flags, Terminal
 from pdfnix.tui import Workspace
 from pdfnix.tui_tools import Form, result_lines, tools
-from pdfnix.tui_view import render
+from pdfnix.tui_view import STYLE, render
 
 
 def test_tui_requires_a_terminal() -> None:
@@ -214,3 +215,11 @@ def test_keyboard_picker_password_and_recovery(invoices: Path, document: Path) -
             await asyncio.wait_for(task, 3)
 
     asyncio.run(drive())
+
+
+def test_selected_row_is_white_on_teal() -> None:
+    style = merge_styles([default_ui_style(), STYLE])
+    selected = style.get_attrs_for_style_str("class:selected")
+    # A reversed row shows its text color as the background.
+    assert selected.reverse and selected.bold
+    assert (selected.color, selected.bgcolor) == ("205057", "ffffff")

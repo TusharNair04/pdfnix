@@ -24,7 +24,9 @@ STYLE = Style.from_dict(
         "muted": "#9eb3c3",
         "panel": "bg:#172631 #c4d6e0",
         "label": "bg:#172631 #68dec5 bold",
-        "selected": "bg:#205057 #ffffff bold",
+        # prompt_toolkit reverses "selected" by default, so this shows white on teal.
+        # Reversing still marks the row when color is off.
+        "selected": "bg:#ffffff #205057 bold",
         "key": "bg:#203240 #75e7cd bold",
         "warning": "#ffca70 bold",
         "error": "#ff9387 bold",

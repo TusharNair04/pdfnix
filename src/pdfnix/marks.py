@@ -5,7 +5,7 @@ from pathlib import Path
 from string import Formatter
 
 import pikepdf as pdf
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .editing import edit_pages
 from .errors import PDFNixError
@@ -20,7 +20,11 @@ _POSITION["center"] = (1, 1)
 
 
 def _image(doc: pdf.Pdf, path: Path) -> pdf.Object:
-    with Image.open(path) as source, source.convert("RGBA") as rgba:
+    with (
+        Image.open(path) as source,
+        ImageOps.exif_transpose(source) as upright,
+        upright.convert("RGBA") as rgba,
+    ):
         image = doc.make_stream(
             rgba.convert("RGB").tobytes(),
             Type=pdf.Name.XObject,
