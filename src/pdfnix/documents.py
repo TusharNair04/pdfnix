@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pikepdf
 
+from .cleanup import adopt_fields, delete_pages, isolate_fields
 from .errors import PDFNixError
 from .files import DEFAULT_OPTIONS, Options, input_file, output_name, stage_outputs, stage_pdf
 from .pages import parse_pages
@@ -85,42 +86,14 @@ def copy_pages(
         encryption = copy_protection(src.is_encrypted, options)
         with stage_pdf(output, [path], options) as target, pikepdf.Pdf.new() as out:
             if target:
+                isolate_fields(src)
                 for number, index in enumerate(indices, 1):
                     out.pages.append(src.pages[index])
                     options.advance(number, len(indices))
+                adopt_fields(out, src, out.pages)
                 # Pages can share one resource dictionary that lists every image in the source.
                 out.remove_unreferenced_resources()
                 out.save(target, encryption=encryption)
-
-
-def _prune_bookmarks(items: list[pikepdf.OutlineItem], removed: set[tuple[int, int]]) -> None:
-    """Drop direct references to deleted pages, promoting surviving children."""
-    kept = []
-    for item in items:
-        _prune_bookmarks(item.children, removed)
-        destination = item.destination
-        if item.action is not None and item.action.get("/S") == pikepdf.Name.GoTo:
-            destination = item.action.get("/D")
-        if (
-            isinstance(destination, pikepdf.Array)
-            and len(destination)
-            and getattr(destination[0], "objgen", None) in removed
-        ):
-            kept.extend(item.children)
-        else:
-            kept.append(item)
-    items[:] = kept
-
-
-def delete_pages(pdf: pikepdf.Pdf, indices: list[int], options: Options) -> None:
-    """Remove page references and their direct bookmarks before a save or splice."""
-    if "/Outlines" in pdf.Root:
-        removed = {pdf.pages[i].obj.objgen for i in indices}
-        with pdf.open_outline(max_depth=256) as outline:
-            _prune_bookmarks(outline.root, removed)
-    for number, index in enumerate(sorted(indices, reverse=True), 1):
-        del pdf.pages[index]
-        options.advance(number, len(indices))
 
 
 def remove_pages(
@@ -133,7 +106,9 @@ def remove_pages(
             raise PDFNixError("Refusing to remove every page from the document.")
         if not target:
             return
-        delete_pages(pdf, indices, options)
+        delete_pages(pdf, indices)
+        options.advance(len(indices), len(indices))
+        pdf.remove_unreferenced_resources()
         pdf.save(target, encryption=pdf.is_encrypted)
 
 
@@ -159,10 +134,13 @@ def split(
         ]
         encryption = copy_protection(src.is_encrypted, options)
         with stage_outputs(outputs, inputs=[path], options=options) as targets:
+            isolate_fields(src)
             for index, target in enumerate(targets):
                 start, end = chunks[index]
                 with pikepdf.Pdf.new() as out:
-                    out.pages.extend(src.pages[start:end])
+                    for page in src.pages[start:end]:
+                        out.pages.append(page)
+                    adopt_fields(out, src, out.pages)
                     out.remove_unreferenced_resources()
                     out.save(target, encryption=encryption)
                 options.advance(index + 1, len(targets))
