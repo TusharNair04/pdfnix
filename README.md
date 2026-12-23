@@ -211,12 +211,17 @@ Use `--stretch` to fill the page or `--landscape` for horizontal paper.
 Sizes include A3, A4, A5, Letter, Legal, Tabloid and dimensions like `210x297mm`.
 Both commands accept `--pages`.
 
+`extract`, `split`, `reorder`, `insert` and `replace` keep the form fields on the
+pages they copy. An inserted field is renamed if its name is already taken. `merge`
+doesn't keep forms fillable. Removing or replacing pages also deletes their form fields,
+bookmarks and accessibility tags. A form calculation stops working if it relies on
+a field that is no longer in the file.
+
 Check bookmarks, links and interactive forms after copying or resizing pages.
 Document-level features may be lost when copying pages from another PDF.
-**Cropping hides content and leaves it in the file.** Removing or replacing
-pages drops direct bookmarks, but shared resources, references and attachments
-can still retain information. Use dedicated redaction software for confidential
-material.
+**Cropping hides content and leaves it in the file.** Attachments and fill patterns
+shared between pages can still retain information after pages are removed. Use
+dedicated redaction software for confidential material.
 
 ### Find and export text
 
