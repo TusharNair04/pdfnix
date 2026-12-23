@@ -12,6 +12,10 @@ classifiers = [
   "Intended Audience :: End Users/Desktop",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Office/Business",
 ]
 readme = "README.md"
@@ -22,10 +26,15 @@ dependencies = [
   "typer>=0.27.2",
   "pikepdf>=10.13",
   "pypdfium2>=4.30",
-  "Pillow>=10.0",
+  "Pillow>=10.2",
   "rich>=13.0",
   "prompt-toolkit>=3.0.48,<4",
 ]
+
+[project.urls]
+Repository = "https://github.com/TusharNair04/pdfnix"
+Issues = "https://github.com/TusharNair04/pdfnix/issues"
+Changelog = "https://github.com/TusharNair04/pdfnix/blob/main/CHANGELOG.md"
 
 [project.scripts]
 pdfnix = "pdfnix.cli:app"

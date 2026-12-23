@@ -77,10 +77,8 @@ happens if the operation fails or the destination already exists.
 
 ## Build a local release
 
-The version lives in `src/pdfnix/__init__.py`. Update the changelog and the
-wheel example in the README when changing it. After the checks above, run
-`python scripts/release.py` from the checkout. The build prepares four files
-in `dist/` without publishing them.
+After the checks above, run `python scripts/release.py` from the checkout. The build
+prepares four files in `dist/` without publishing them.
 
 - The wheel installs the CLI and TUI.
 - The source distribution supports rebuilding the Python package.
@@ -91,9 +89,17 @@ From `dist/`, run `shasum -a 256 -c SHA256SUMS` on macOS or
 `sha256sum --check SHA256SUMS` on Linux. On Windows, compare the output of
 `Get-FileHash -Algorithm SHA256` for each artifact with the manifest.
 
-Install the wheel in a fresh virtual environment. Run `python -m pip check` and
-`python -m pytest -o pythonpath= -q` from the checkout using that environment.
-From a new working directory, verify `pdfnix --version`, `python -m pdfnix --help`,
-`pdfnix doctor --json` and the README quick start. Confirm that launching
-`pdfnix` in a terminal opens the menu. Before publishing a release, check that the
-PDFNix macOS workflow passed for the same commit. Rerun it if it was cancelled.
+Install the wheel in a fresh virtual environment and try the README quick start from
+a new working directory. Confirm that launching `pdfnix` in a terminal opens the menu.
+
+## Publish a release
+
+A published version can't be replaced on PyPI, so fix mistakes in a new version.
+
+1. Open a pull request that sets the version in `src/pdfnix/__init__.py` and describes
+   the changes under the same version in `CHANGELOG.md`.
+2. After merging, wait for the PDFNix macOS workflow to pass on `main`. Rerun it if it
+   was cancelled.
+3. Tag that commit with the version, such as `git tag v1.0.0`, and push the tag.
+4. The PDFNix release workflow checks the tag, builds the files and tests the wheel.
+   Approve the `pypi` deployment to publish it and create the GitHub release.

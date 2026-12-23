@@ -8,24 +8,20 @@ Your documents stay on your computer.
 
 ## Install
 
-Use Python 3.11 or newer on macOS, Linux or Windows. With the 1.0.0 wheel in
-your current directory, install PDFNix in an isolated environment with pipx.
+Use Python 3.11 or newer on macOS, Linux or Windows. Install PDFNix in an isolated
+environment with [pipx](https://pipx.pypa.io/).
 
 ```sh
-pipx install ./pdfnix-1.0.0-py3-none-any.whl
+pipx install pdfnix
 ```
 
-From a checkout or the unpacked source ZIP, run the following command in the
+You can also use `uv tool install pdfnix` or run `python -m pip install pdfnix` inside
+a virtual environment. Installation downloads Python dependencies. All tools work
+offline once installed. If the command is missing after installing with pipx, run
+`pipx ensurepath` and restart the terminal.
+
+To install from a checkout or the unpacked source ZIP, run `pipx install .` in the
 folder containing `pyproject.toml`.
-
-```sh
-pipx install .
-```
-
-You can also use `uv tool install .` or run `python -m pip install .` inside a
-virtual environment. Installation may download Python dependencies. All tools
-work offline once installed. If the command is missing after installing with
-pipx, run `pipx ensurepath` and restart the terminal.
 
 ## Quick start
 
@@ -476,8 +472,8 @@ appropriate completion file or shell profile. Restart your shell afterward.
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests and release builds.
-The [changelog](CHANGELOG.md) covers the transition to PDFNix.
+See [CONTRIBUTING.md](https://github.com/TusharNair04/pdfnix/blob/main/CONTRIBUTING.md) for setup, tests and release builds.
+The [changelog](https://github.com/TusharNair04/pdfnix/blob/main/CHANGELOG.md) lists the changes in each version.
 The project uses Typer, Rich, prompt-toolkit, pikepdf, pypdfium2 and Pillow.
 
-Released under the [MIT license](LICENSE).
+Released under the [MIT license](https://github.com/TusharNair04/pdfnix/blob/main/LICENSE).

@@ -1,0 +1,108 @@
+name: PDFNix release
+
+# Starts when a version tag such as v1.0.0 is pushed. CONTRIBUTING.md lists the steps.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdfnix-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Check the version, changelog and macOS tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          version="$(PYTHONPATH=src python -c 'import pdfnix; print(pdfnix.__version__)')"
+          commit="$(git rev-parse HEAD)"
+          test "$GITHUB_REF_NAME" = "v$version" ||
+            fail "The tag is $GITHUB_REF_NAME but the package version is $version."
+          git merge-base --is-ancestor "$commit" origin/main ||
+            fail "The tagged commit is not on main."
+          awk -v version="$version" '/^## /{found = $2 == version; next} found' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md ||
+            fail "CHANGELOG.md has no entry for $version."
+          passed="$(gh run list --workflow macos.yml --commit "$commit" --status success --json databaseId --jq length)"
+          test "$passed" -gt 0 ||
+            fail "The macOS tests have not passed for this commit. Rerun them, then rerun this job."
+      - name: Build and verify PDFNix release files
+        run: |
+          python -m pip install hatchling twine
+          python scripts/release.py
+          cd dist
+          sha256sum --check SHA256SUMS
+          python -m twine check --strict ./*.whl ./*.tar.gz
+      - name: Test the wheel in a fresh environment
+        run: |
+          python -m venv "$RUNNER_TEMP/release"
+          source "$RUNNER_TEMP/release/bin/activate"
+          python -m pip install dist/pdfnix-*.whl "pytest>=8"
+          python -m pip check
+          python -m pytest -o pythonpath= -q
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist/*
+            notes.md
+          if-no-files-found: error
+
+  pypi:
+    needs: build
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pdfnix/
+    # PyPI trusts this workflow and environment directly, so there is no token to store.
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github:
+    needs: pypi
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "PDFNix ${GITHUB_REF_NAME#v}" --notes-file notes.md
