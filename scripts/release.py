@@ -37,6 +37,7 @@ def source_zip(sdist: Path, target: Path) -> None:
             ".github/pull_request_template.md",
             ".github/workflows/ci.yml",
             ".github/workflows/macos.yml",
+            ".github/workflows/release.yml",
             "scripts/release.py",
         ):
             add(name, (ROOT / name).read_bytes())
