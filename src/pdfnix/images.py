@@ -1,12 +1,13 @@
 """Local PDF rendering and image conversion."""
 
 from collections.abc import Iterator, Sequence
-from contextlib import ExitStack, closing
+from contextlib import closing
+from io import BytesIO
 from pathlib import Path
 
 import pikepdf as pdf
 import pypdfium2 as pdfium
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .documents import open_pdf
 from .errors import PDFNixError
@@ -67,26 +68,53 @@ def to_images(
     return outputs
 
 
+def _add_image_page(doc: pdf.Pdf, source: Image.Image, dpi: int) -> None:
+    """Append an upright image, keeping the exact pixels of formats other than JPEG."""
+    # MPO is the multi-picture JPEG variant written by many phones.
+    jpeg = source.format in {"JPEG", "MPO"}
+    with closing(ImageOps.exif_transpose(source)) as upright, closing(_rgb(upright)) as image:
+        width, height = image.size
+        if jpeg:
+            encoded = BytesIO()
+            image.save(encoded, "JPEG")
+            data = encoded.getvalue()
+        else:
+            data = image.tobytes()
+    stream = doc.make_stream(
+        data,
+        Type=pdf.Name.XObject,
+        Subtype=pdf.Name.Image,
+        Width=width,
+        Height=height,
+        BitsPerComponent=8,
+        ColorSpace=pdf.Name.DeviceRGB,
+    )
+    if jpeg:
+        stream.Filter = pdf.Name.DCTDecode
+    w, h = width * 72 / dpi, height * 72 / dpi
+    # Set the size afterward because add_blank_page rejects very small and large pages.
+    page = doc.add_blank_page()
+    page.obj.MediaBox = pdf.Array([0, 0, w, h])
+    page.obj.Resources = pdf.Dictionary(XObject=pdf.Dictionary(Image=stream))
+    page.obj.Contents = doc.make_stream(f"q {w:.6f} 0 0 {h:.6f} 0 0 cm /Image Do Q\n".encode())
+
+
 def images_to_pdf(
     images: Sequence[Path], output: Path, dpi: int = 150, *, options: Options = DEFAULT_OPTIONS
 ) -> None:
     if not images:
         raise PDFNixError("Provide at least one image.")
     paths = [input_file(path, pdf=False) for path in images]
-    with stage_pdf(output, paths, options) as target, ExitStack() as stack:
-        converted: list[Image.Image] = []
+    with stage_pdf(output, paths, options) as target, pdf.Pdf.new() as doc:
         for number, path in enumerate(paths, 1):
             with Image.open(path) as image:
                 if not target:
                     image.verify()
                     continue
-                converted.append(stack.enter_context(closing(_rgb(image))))
+                _add_image_page(doc, image, dpi)
             options.advance(number, len(paths))
-        if not target:
-            return
-        converted[0].save(
-            target, "PDF", save_all=True, append_images=converted[1:], resolution=float(dpi)
-        )
+        if target:
+            doc.save(target)
 
 
 def image_objects(page: pdf.Page) -> Iterator[pdf.Stream]:

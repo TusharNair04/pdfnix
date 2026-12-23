@@ -157,6 +157,59 @@ def test_bookmarked_page_removal(document: Path) -> None:
         assert not pdf.check_pdf_syntax()
 
 
+@pytest.mark.parametrize("inherited", [False, True])
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (("extract", "--pages", "2"), {"extracted.pdf": {1}}),
+        (("reorder", "--pages", "3,1,3"), {"reordered.pdf": {0, 2}}),
+        (("split",), {f"split/page-00{i + 1}.pdf": {i} for i in range(3)}),
+        (
+            ("split", "--every", "2"),
+            {"split/pages-001-002.pdf": {0, 1}, "split/pages-003-003.pdf": {2}},
+        ),
+    ],
+)
+def test_copies_omit_images_of_other_pages(
+    args: tuple[str, ...], expected: dict[str, set[int]], inherited: bool
+) -> None:
+    """Some producers give every page the same resources, listing all images in the file."""
+    with pikepdf.Pdf.new() as pdf:
+        images = pikepdf.Dictionary()
+        for i in range(3):
+            images[f"/Im{i}"] = pdf.make_stream(
+                f"private-{i}...".encode(),
+                Type=pikepdf.Name.XObject,
+                Subtype=pikepdf.Name.Image,
+                Width=4,
+                Height=1,
+                BitsPerComponent=8,
+                ColorSpace=pikepdf.Name.DeviceRGB,
+            )
+            page = pdf.add_blank_page(page_size=(72, 72))
+            page.Contents = pdf.make_stream(f"q 72 0 0 72 0 0 cm /Im{i} Do Q".encode())
+        shared = pdf.make_indirect(pikepdf.Dictionary(XObject=images))
+        for page in pdf.pages:
+            if inherited:
+                del page.obj["/Resources"]
+            else:
+                page.obj.Resources = shared
+        if inherited:
+            pdf.Root.Pages.Resources = shared
+        pdf.save("shared.pdf")
+
+    result = CliRunner().invoke(app, [args[0], "shared.pdf", *args[1:]])
+    assert result.exit_code == 0, (result.output, result.exception)
+    for path, kept in expected.items():
+        with pikepdf.Pdf.open(path) as pdf:
+            streams = [obj.read_bytes() for obj in pdf.objects if isinstance(obj, pikepdf.Stream)]
+            assert {i for i in range(3) if f"private-{i}...".encode() in streams} == kept
+            for page in pdf.pages:
+                (name,) = page.obj.Resources.XObject.keys()
+                assert name.encode() + b" Do" in page.Contents.read_bytes()
+            assert not pdf.check_pdf_syntax()
+
+
 @pytest.mark.parametrize("command", ["info", "extract", "to-images"])
 def test_password_required(document: Path, command: str) -> None:
     with pikepdf.Pdf.open(document) as pdf:

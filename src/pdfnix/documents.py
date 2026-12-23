@@ -88,6 +88,8 @@ def copy_pages(
                 for number, index in enumerate(indices, 1):
                     out.pages.append(src.pages[index])
                     options.advance(number, len(indices))
+                # Pages can share one resource dictionary that lists every image in the source.
+                out.remove_unreferenced_resources()
                 out.save(target, encryption=encryption)
 
 
@@ -161,6 +163,7 @@ def split(
                 start, end = chunks[index]
                 with pikepdf.Pdf.new() as out:
                     out.pages.extend(src.pages[start:end])
+                    out.remove_unreferenced_resources()
                     out.save(target, encryption=encryption)
                 options.advance(index + 1, len(targets))
     return outputs

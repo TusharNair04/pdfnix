@@ -8,6 +8,7 @@ from PIL import Image
 from typer.testing import CliRunner
 
 from pdfnix.cli import app
+from pdfnix.images import image_objects
 
 
 def run(*args: str | Path, code: int = 0) -> Any:
@@ -123,6 +124,52 @@ def test_extract_native_image_and_dry_run(photo: Path) -> None:
         assert image.size == (720, 720)
     assert not cli("extract-images", photo, "--pages", "2")["outputs"]
     cli("extract-images", photo, code=1)
+
+
+@pytest.mark.parametrize("suffix", ["jpg", "png"])
+@pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+def test_images_to_pdf_applies_exif_orientation(suffix: str, orientation: int) -> None:
+    """Phones store sensor-order pixels and an EXIF tag saying how to turn them upright."""
+    upright = Image.new("RGB", (40, 80), "white")
+    upright.paste("red", (0, 0, 40, 20))
+    turn = {
+        1: None,
+        3: Image.Transpose.ROTATE_180,
+        6: Image.Transpose.ROTATE_90,
+        8: Image.Transpose.ROTATE_270,
+    }[orientation]
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    stored = upright.transpose(turn) if turn is not None else upright
+    stored.save(f"phone.{suffix}", exif=exif)
+
+    cli("images-to-pdf", f"phone.{suffix}", "--dpi", "72")
+    cli("to-images", "images.pdf", "--dpi", "72")
+    with Image.open("pages/page-001.png") as page:
+        assert page.size == (40, 80)
+        top, bottom = page.getpixel((20, 5)), page.getpixel((20, 70))
+        assert isinstance(top, tuple) and top[0] > 200 and max(top[1:]) < 60
+        assert isinstance(bottom, tuple) and min(bottom) > 200
+
+
+def test_images_to_pdf_keeps_lossless_pixels() -> None:
+    noise = Image.effect_noise((64, 48), 60).convert("RGB")
+    for name in ("scan.png", "scan.tiff", "photo.jpg"):
+        noise.save(name)
+    # Phones also save JPEGs in the multi-picture format.
+    noise.save("burst.jpg", "MPO", save_all=True, append_images=[noise])
+    cli("images-to-pdf", "scan.png", "scan.tiff", "photo.jpg", "burst.jpg", "--dpi", "72")
+    with pdf.open("images.pdf") as doc:
+        streams = [image for page in doc.pages for image in image_objects(page)]
+        assert [str(stream.Filter) for stream in streams] == [
+            "/FlateDecode",
+            "/FlateDecode",
+            "/DCTDecode",
+            "/DCTDecode",
+        ]
+        assert all(stream.read_bytes() == noise.tobytes() for stream in streams[:2])
+        assert all(list(map(int, page.mediabox)) == [0, 0, 64, 48] for page in doc.pages)
+        assert not doc.check_pdf_syntax()
 
 
 def test_compress_preserves_structure_and_text(photo: Path) -> None:
