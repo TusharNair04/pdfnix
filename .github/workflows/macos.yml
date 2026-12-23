@@ -1,0 +1,36 @@
+name: PDFNix macOS
+
+# GitHub cancels jobs that wait about 15 minutes for a runner, which is common on macOS.
+# Keep this out of the pull request gate and rerun it when that happens.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdfnix-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    timeout-minutes: 15
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install . "pytest>=8"
+      - run: python -m pip check
+      - run: pdfnix --help
+      - name: Test the installed package
+        run: python -m pytest -o pythonpath= -q
