@@ -318,7 +318,7 @@ turned upright using their EXIF orientation. Transparent areas are flattened ont
 JPEG photos are copied without losing quality, and their location and camera details are
 left out. CMYK and other unusual JPEGs are converted to RGB at high quality. Other formats are
 stored without lossy compression, so large images can produce large files. Use `compress`
-to shrink the result.
+to shrink the result. Images with 16 bits per color are reduced to 8.
 
 ### Compress a PDF
 

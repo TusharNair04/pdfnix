@@ -27,6 +27,26 @@ def _rgb(image: Image.Image) -> Image.Image:
     return image.convert("RGB")
 
 
+def turn_upright(source: Image.Image) -> Image.Image:
+    """Return a copy that follows the EXIF orientation, with 16-bit gray scaled to 8 bits.
+
+    Pillow's own conversion turns every gray value above 255 white.
+    """
+    image = ImageOps.exif_transpose(source)
+    # Older Pillow versions open 16-bit PNGs in the 32-bit mode.
+    if not (image.mode.startswith("I;16") or (image.mode == "I" and source.format == "PNG")):
+        return image
+    bits, inverted = 16, False
+    if isinstance(source, TiffImagePlugin.TiffImageFile):
+        bits = source.tag_v2.get(TiffImagePlugin.BITSPERSAMPLE, (bits,))[0]
+        inverted = source.tag_v2.get(TiffImagePlugin.PHOTOMETRIC_INTERPRETATION) == 0
+    scale = 255 / (2**bits - 1)
+    gray = image.convert("I").point(lambda value: value * scale + 0.5).convert("L")
+    # This refers to one of the 16-bit values, which can no longer be told apart.
+    gray.info.pop("transparency", None)
+    return ImageOps.invert(gray) if inverted else gray
+
+
 def to_images(
     input_pdf: Path,
     out_dir: Path,
@@ -155,7 +175,7 @@ def _add_image_page(
         # Turn the page instead of the photo, which would need re-encoding.
         turn = _UPRIGHT.get(source.getexif().get(ExifTags.Base.Orientation, 1), turn)
     else:
-        with closing(ImageOps.exif_transpose(source)) as upright:
+        with closing(turn_upright(source)) as upright:
             if upright.mode not in {"1", "L"} or "transparency" in upright.info:
                 upright = _rgb(upright)
             mode, (width, height) = upright.mode, upright.size
@@ -198,6 +218,8 @@ def _load_pages(source: Image.Image, path: Path) -> Iterator[int]:
             source.load()
             yield 0
             return
+        # Pillow 12.3 scrambles rotated gray pages if it maps them from the named file.
+        source.filename = ""
         pages = []
         for frame in range(source.n_frames):
             source.seek(frame)
