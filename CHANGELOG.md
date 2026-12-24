@@ -1,5 +1,16 @@
 # PDFNix changelog
 
+## 1.0.2
+
+- `images-to-pdf` adds every page of a multi-page TIFF. Earlier versions used only the
+  first page without a warning.
+- `images-to-pdf` copies JPEG photos into the PDF at their original quality. Earlier
+  versions compressed them again. The new files can be larger, and `compress` reduces them.
+  Location and camera details are still left out.
+- `images-to-pdf` keeps color profiles, so photos from recent phones no longer look dull.
+  Gray and black-and-white images take less space.
+- `images-to-pdf` names the file if an image is damaged.
+
 ## 1.0.1
 
 - `compress` now reduces transparent images, images with a color profile and photos
