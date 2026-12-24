@@ -9,6 +9,8 @@
   Location and camera details are still left out.
 - `images-to-pdf` keeps color profiles, so photos from recent phones no longer look dull.
   Gray and black-and-white images take less space.
+- `images-to-pdf` and `watermark --image` show 16-bit grayscale images correctly. They
+  came out mostly or completely white.
 - `images-to-pdf` names the file if an image is damaged.
 
 ## 1.0.1

@@ -1,4 +1,5 @@
 import json
+import struct
 from collections.abc import Callable
 from contextlib import closing
 from decimal import Decimal
@@ -231,7 +232,7 @@ def test_images_to_pdf_adds_every_tiff_page() -> None:
         (noise.resize((16, 12)), {subfile: 1}),  # A preview
         (pages[0], {subfile: 2}),
         (pages[0], {subfile: 4}),  # A mask
-        (pages[1], {}),
+        (pages[1], {orientation: 6}),
         (pages[2], {orientation: 6}),
     ]
     scan = BytesIO()
@@ -240,7 +241,7 @@ def test_images_to_pdf_adds_every_tiff_page() -> None:
             image.save(file, "TIFF", tiffinfo=tags)
             file.newFrame()
     Path("scan.tiff").write_bytes(scan.getvalue())
-    pages[2] = pages[2].transpose(Image.Transpose.ROTATE_270)
+    pages[1:] = [page.transpose(Image.Transpose.ROTATE_270) for page in pages[1:]]
     noise.convert("RGB").save("photo.png")
     pages.append(noise.convert("RGB"))
     progress = []
@@ -256,11 +257,34 @@ def test_images_to_pdf_adds_every_tiff_page() -> None:
         streams = [image for page in doc.pages for image in image_objects(page)]
         assert [(int(s.Width), int(s.Height), int(s.BitsPerComponent)) for s in streams] == [
             (64, 48, 1),
-            (64, 48, 8),
+            (48, 64, 8),
             (48, 64, 8),
             (64, 48, 8),
         ]
         assert [stream.read_bytes() for stream in streams] == [page.tobytes() for page in pages]
+
+
+@pytest.mark.parametrize("kind", ["png", "little-endian", "big-endian", "12-bit", "inverted"])
+def test_16_bit_gray_keeps_its_brightness(document: Path, kind: str) -> None:
+    name = "scan.png" if kind == "png" else "scan.tiff"
+    gray = Image.new("I", (64, 48), 0x8888)
+    gray = gray.convert("I;16B" if kind == "big-endian" else "I;16")
+    # Photometric interpretation 0 means that low values are bright.
+    gray.save(name, tiffinfo={262: 0} if kind == "inverted" else {})
+    if kind == "12-bit":
+        # These bytes also hold the 12-bit value 0x888.
+        data = Path(name).read_bytes()
+        depth = struct.pack("<HHI", 258, 3, 1)
+        assert data.count(depth + b"\x10") == 1
+        Path(name).write_bytes(data.replace(depth + b"\x10", depth + b"\x0c"))
+    expected = 0x77 if kind == "inverted" else 0x88
+
+    cli("images-to-pdf", name)
+    cli("watermark", document, "--image", name, "--pages", "1")
+    for output in ("images.pdf", "watermarked.pdf"):
+        with pdf.open(output) as doc:
+            stream = next(image_objects(doc.pages[0]))
+            assert set(stream.read_bytes()) == {expected}
 
 
 def test_images_to_pdf_rejects_a_damaged_tiff_page() -> None:
