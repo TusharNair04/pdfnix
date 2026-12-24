@@ -294,7 +294,9 @@ pdfnix images-to-pdf page1.png page2.png page3.jpg -o images.pdf
 
 `to-images` renders whole pages. `extract-images` exports embedded image
 objects as native-resolution PNGs, including images inside forms. A reused
-object appears once per selected page. Inline images are skipped.
+object appears once per selected page. Inline images are skipped. Photos that
+`images-to-pdf` turned upright are exported the way the camera stored them, which can be
+sideways.
 
 Rendered files use the original page numbers, such as `page-003.png`.
 Customize output filenames for both `split` and `to-images` with `--output-template`.
@@ -309,11 +311,14 @@ page in a chunk and `{end}` is the last. Numbers are padded to at least three di
 Use `{ext}` for the output extension. Each name must be unique, stay within the
 chosen directory and end with the correct extension.
 
-Image inputs include PNG, JPEG, WebP and TIFF. The first frame of each file becomes one PDF
-page. Photos are turned upright using their EXIF orientation. Transparent areas are
-flattened onto white. JPEG inputs are encoded as JPEG again. Other formats are stored
-without lossy compression, so large images can produce large files. Use `compress` to
-shrink the result.
+Image inputs include PNG, JPEG, WebP and TIFF. Each image becomes one PDF page, and a
+multi-page TIFF adds all of its pages. Animations contribute their first frame. Photos are
+turned upright using their EXIF orientation. Transparent areas are flattened onto white.
+
+JPEG photos are copied without losing quality, and their location and camera details are
+left out. CMYK and other unusual JPEGs are converted to RGB at high quality. Other formats are
+stored without lossy compression, so large images can produce large files. Use `compress`
+to shrink the result.
 
 ### Compress a PDF
 

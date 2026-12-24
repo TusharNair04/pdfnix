@@ -18,11 +18,13 @@ from PIL import (
     ImageFilter,
     ImageOps,
     ImageStat,
+    TiffImagePlugin,
 )
 from typer.testing import CliRunner
 
 from pdfnix.cli import app
-from pdfnix.images import image_objects
+from pdfnix.files import Options
+from pdfnix.images import image_objects, images_to_pdf
 
 
 def run(*args: str | Path, code: int = 0) -> Any:
@@ -140,16 +142,20 @@ def test_extract_native_image_and_dry_run(photo: Path) -> None:
     cli("extract-images", photo, code=1)
 
 
-@pytest.mark.parametrize("suffix", ["jpg", "png"])
-@pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+@pytest.mark.parametrize("suffix", ["jpg", "png", "tiff"])
+@pytest.mark.parametrize("orientation", range(1, 9))
 def test_images_to_pdf_applies_exif_orientation(suffix: str, orientation: int) -> None:
     """Phones store sensor-order pixels and an EXIF tag saying how to turn them upright."""
     upright = Image.new("RGB", (40, 80), "white")
-    upright.paste("red", (0, 0, 40, 20))
+    upright.paste("red", (0, 0, 20, 20))
     turn = {
         1: None,
+        2: Image.Transpose.FLIP_LEFT_RIGHT,
         3: Image.Transpose.ROTATE_180,
+        4: Image.Transpose.FLIP_TOP_BOTTOM,
+        5: Image.Transpose.TRANSPOSE,
         6: Image.Transpose.ROTATE_90,
+        7: Image.Transpose.TRANSVERSE,
         8: Image.Transpose.ROTATE_270,
     }[orientation]
     exif = Image.Exif()
@@ -161,9 +167,126 @@ def test_images_to_pdf_applies_exif_orientation(suffix: str, orientation: int) -
     cli("to-images", "images.pdf", "--dpi", "72")
     with Image.open("pages/page-001.png") as page:
         assert page.size == (40, 80)
-        top, bottom = page.getpixel((20, 5)), page.getpixel((20, 70))
-        assert isinstance(top, tuple) and top[0] > 200 and max(top[1:]) < 60
-        assert isinstance(bottom, tuple) and min(bottom) > 200
+        corner = page.getpixel((5, 5))
+        assert isinstance(corner, tuple) and corner[0] > 200 and max(corner[1:]) < 60
+        for position in ((35, 5), (5, 75), (35, 75)):
+            blank = page.getpixel(position)
+            assert isinstance(blank, tuple) and min(blank) > 200
+
+
+@pytest.mark.parametrize("mode", ["RGB", "L"])
+def test_images_to_pdf_copies_jpeg_data(mode: str) -> None:
+    """Keep the quality of a photo, but not its private details or other versions."""
+    noise = Image.effect_noise((64, 48), 60).convert(mode)
+    exif = Image.Exif()
+    exif[ExifTags.Base.Make] = "private camera"
+    noise.save(
+        "burst.jpg",
+        "MPO",
+        save_all=True,
+        append_images=[noise.transpose(Image.Transpose.ROTATE_180)],
+        quality=95,
+        exif=exif,
+        comment=b"private comment",
+    )
+    with Path("burst.jpg").open("ab") as file:
+        file.write(b"private video")
+    assert Path("burst.jpg").read_bytes().count(b"private") >= 3
+    cli("images-to-pdf", "burst.jpg", "--dpi", "72")
+    with pdf.open("images.pdf") as doc, Image.open("burst.jpg") as photo:
+        assert len(doc.pages) == 1 and not doc.check_pdf_syntax()
+        stream = next(image_objects(doc.pages[0]))
+        assert stream.ColorSpace == (pdf.Name.DeviceRGB if mode == "RGB" else pdf.Name.DeviceGray)
+        data = stream.read_raw_bytes()
+        assert b"private" not in data
+        with Image.open(BytesIO(data)) as copied:
+            assert copied.mode == photo.mode == mode
+            assert copied.tobytes() == photo.tobytes()
+
+
+@pytest.mark.parametrize("kind", ["cmyk", "unmarked"])
+def test_images_to_pdf_converts_unusual_jpegs(kind: str) -> None:
+    """PDF readers can show these JPEGs in the wrong colors if they are copied."""
+    red = Image.new("RGB", (40, 40), (200, 30, 30))
+    if kind == "cmyk":
+        red.convert("CMYK").save("red.jpg", quality=95)
+    else:
+        red.save("red.jpg", quality=95, keep_rgb=True)
+        data = Path("red.jpg").read_bytes()
+        marker = data.index(b"\xff\xee\x00\x0eAdobe")
+        Path("red.jpg").write_bytes(data[:marker] + data[marker + 16 :])
+    cli("images-to-pdf", "red.jpg", "--dpi", "72")
+    cli("to-images", "images.pdf", "--dpi", "72")
+    with Image.open("pages/page-001.png") as page:
+        color = page.getpixel((20, 20))
+        assert isinstance(color, tuple)
+        assert all(abs(a - b) < 8 for a, b in zip(color, (200, 30, 30), strict=True))
+
+
+def test_images_to_pdf_adds_every_tiff_page() -> None:
+    noise = Image.effect_noise((64, 48), 60)
+    pages = [noise.convert("1"), noise, noise.convert("RGB").rotate(180)]
+    subfile, orientation = 254, 274
+    frames = [
+        (noise.resize((16, 12)), {subfile: 1}),  # A preview
+        (pages[0], {subfile: 2}),
+        (pages[0], {subfile: 4}),  # A mask
+        (pages[1], {}),
+        (pages[2], {orientation: 6}),
+    ]
+    scan = BytesIO()
+    with TiffImagePlugin.AppendingTiffWriter(scan) as file:
+        for image, tags in frames:
+            image.save(file, "TIFF", tiffinfo=tags)
+            file.newFrame()
+    Path("scan.tiff").write_bytes(scan.getvalue())
+    pages[2] = pages[2].transpose(Image.Transpose.ROTATE_270)
+    noise.convert("RGB").save("photo.png")
+    pages.append(noise.convert("RGB"))
+    progress = []
+    images_to_pdf(
+        [Path("scan.tiff"), Path("photo.png")],
+        Path("images.pdf"),
+        72,
+        options=Options(progress=lambda *step: progress.append(step)),
+    )
+    assert progress == [(1, 4), (2, 4), (3, 4), (4, 4)]
+    with pdf.open("images.pdf") as doc:
+        assert not doc.check_pdf_syntax()
+        streams = [image for page in doc.pages for image in image_objects(page)]
+        assert [(int(s.Width), int(s.Height), int(s.BitsPerComponent)) for s in streams] == [
+            (64, 48, 1),
+            (64, 48, 8),
+            (48, 64, 8),
+            (64, 48, 8),
+        ]
+        assert [stream.read_bytes() for stream in streams] == [page.tobytes() for page in pages]
+
+
+def test_images_to_pdf_rejects_a_damaged_tiff_page() -> None:
+    page = Image.effect_noise((64, 48), 60)
+    page.save("scan.tiff", save_all=True, append_images=[page, page])
+    data = Path("scan.tiff").read_bytes()
+    Path("scan.tiff").write_bytes(data[:-100])
+    assert "scan.tiff" in cli("images-to-pdf", "scan.tiff", code=1)["error"]
+    assert list(Path(".").iterdir()) == [Path("scan.tiff")]
+
+
+def test_images_to_pdf_keeps_color_profiles() -> None:
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    photo = Image.effect_noise((64, 48), 60).convert("RGB")
+    for name in ("photo.jpg", "photo.png", "photo.tiff"):
+        photo.save(name, icc_profile=profile)
+    # This profile does not describe gray values.
+    photo.convert("L").save("gray.jpg", icc_profile=profile)
+    cli("images-to-pdf", "photo.jpg", "photo.png", "photo.tiff", "gray.jpg")
+    with pdf.open("images.pdf") as doc:
+        assert not doc.check_pdf_syntax()
+        *spaces, gray = [image.ColorSpace for page in doc.pages for image in image_objects(page)]
+        assert gray == pdf.Name.DeviceGray
+        assert len(spaces) == 3 and len({space.objgen for space in spaces}) == 1
+        assert spaces[0][0] == pdf.Name.ICCBased and spaces[0][1].N == 3
+        assert spaces[0][1].read_bytes() == profile
 
 
 def test_images_to_pdf_keeps_lossless_pixels() -> None:
